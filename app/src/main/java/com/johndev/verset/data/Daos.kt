@@ -125,6 +125,9 @@ interface VerseTagEntryDao {
     @Query("SELECT * FROM verse_tag_entries")
     suspend fun allEntriesOnce(): List<VerseTagEntry>
 
+    @Query("UPDATE verse_tag_entries SET tagId = :newTagId WHERE tagId = :oldTagId")
+    suspend fun reassignTag(oldTagId: Long, newTagId: Long)
+
     @Query("SELECT * FROM verse_tag_entries")
     fun allEntriesFlow(): Flow<List<VerseTagEntry>>
 }

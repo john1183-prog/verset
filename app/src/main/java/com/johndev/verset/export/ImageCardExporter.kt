@@ -87,29 +87,48 @@ object ImageCardExporter {
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), Paint().apply { color = bgColor })
         canvas.drawRect(0f, 0f, 24f, HEIGHT.toFloat(), Paint().apply { color = accentColor })
 
-        var y = 140f
-        if (tagLabel.isNotBlank()) {
-            val tagPaint = Paint().apply {
-                color = accentColor; textSize = 42f; isFakeBoldText = true; isAntiAlias = true; typeface = font.typeface
-            }
-            canvas.drawText(tagLabel.uppercase(), MARGIN, y, tagPaint)
-        }
-
         val hasNote = note.isNotBlank()
+        val hasTag = tagLabel.isNotBlank()
         val contentWidth = WIDTH - 2 * MARGIN
-        val noteReservedHeight = if (hasNote) 220f else 0f
-        val contentTop = y + 60f
-        val contentBottom = HEIGHT - MARGIN - noteReservedHeight
+
+        // Tag label zone at top (only if present), note zone at bottom (only if present).
+        // Everything in between is the content zone for verse text + references.
+        val tagZoneHeight = if (hasTag) 100f else 0f
+        val noteReservedHeight = if (hasNote) 200f else 0f
+        val contentZoneTop = MARGIN + tagZoneHeight
+        val contentZoneBottom = HEIGHT - MARGIN - noteReservedHeight
 
         val fitSize = fitCardFontSize(
-            items, font.typeface, contentWidth, contentBottom - contentTop, maxSize = 64f, minSize = 22f
+            items, font.typeface, contentWidth, contentZoneBottom - contentZoneTop, maxSize = 72f, minSize = 22f
         )
         val refSize = (fitSize * REF_SIZE_RATIO).coerceAtLeast(MIN_REF_SIZE)
 
         val versePaint = Paint().apply { color = bodyColor; textSize = fitSize; typeface = font.typeface; isAntiAlias = true }
         val refPaint = Paint().apply { color = accentColor; textSize = refSize; isFakeBoldText = true; typeface = font.typeface; isAntiAlias = true }
 
-        var cursorY = contentTop + fitSize * 0.9f
+        // Measure the actual rendered height so we can vertically center the block.
+        // Short verses get a large font and appear centered; long verses fill top-to-bottom.
+        fun blockHeight(): Float {
+            var h = 0f
+            for ((index, item) in items.withIndex()) {
+                h += wrappedLineCount(item.verseText, versePaint, contentWidth) * fitSize * 1.3f
+                h += refSize * 0.3f + wrappedLineCount(item.reference, refPaint, contentWidth) * refSize * 1.3f
+                if (index != items.lastIndex) h += fitSize * 0.6f
+            }
+            return h
+        }
+
+        val zoneHeight = contentZoneBottom - contentZoneTop
+        val centeredStart = (contentZoneTop + (zoneHeight - blockHeight()) / 2f).coerceAtLeast(contentZoneTop)
+
+        if (hasTag) {
+            val tagPaint = Paint().apply {
+                color = accentColor; textSize = 38f; isFakeBoldText = true; isAntiAlias = true; typeface = font.typeface
+            }
+            canvas.drawText(tagLabel.uppercase(), MARGIN, MARGIN + 56f, tagPaint)
+        }
+
+        var cursorY = centeredStart + fitSize * 0.9f
         for ((index, item) in items.withIndex()) {
             cursorY = drawWrappedText(canvas, item.verseText, versePaint, MARGIN, WIDTH - MARGIN, cursorY, fitSize * 1.3f, align)
             cursorY += refSize * 0.3f
@@ -118,11 +137,12 @@ object ImageCardExporter {
         }
 
         if (hasNote) {
-            val noteTop = contentBottom + 20f
-            val noteBottom = HEIGHT - MARGIN
-            val noteSize = fitFontSize(note, contentWidth, noteBottom - noteTop, maxSize = 34f, minSize = 20f, typeface = font.typeface)
+            val noteZoneTop = contentZoneBottom + 16f
+            val noteZoneBottom = HEIGHT - MARGIN
+            val noteSize = fitFontSize(note, contentWidth, noteZoneBottom - noteZoneTop, maxSize = 32f, minSize = 18f, typeface = font.typeface)
             val notePaint = Paint().apply { color = noteColor; textSize = noteSize; isAntiAlias = true; typeface = font.typeface }
-            drawWrappedText(canvas, note, notePaint, MARGIN, WIDTH - MARGIN, noteTop + noteSize * 0.9f, noteSize * 1.35f, align)
+            canvas.drawRect(MARGIN, noteZoneTop - 2f, WIDTH - MARGIN, noteZoneTop, Paint().apply { color = accentColor; alpha = 70 })
+            drawWrappedText(canvas, note, notePaint, MARGIN, WIDTH - MARGIN, noteZoneTop + noteSize * 1.1f, noteSize * 1.35f, align)
         }
 
         val uri = saveToGallery(context, bmp, "verset_${System.currentTimeMillis()}")

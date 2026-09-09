@@ -123,6 +123,12 @@ class BibleRepository(private val db: AppDatabase) {
 
     suspend fun updateTag(tag: Tag) = db.tagDao().update(tag)
 
+    /** Moves all entries from [sourceTag] into [targetTag], then deletes [sourceTag]. */
+    suspend fun mergeTag(sourceTag: Tag, targetTag: Tag) {
+        db.entryDao().reassignTag(sourceTag.id, targetTag.id)
+        db.tagDao().delete(sourceTag)
+    }
+
     suspend fun saveEntry(verse: Verse, tagId: Long, note: String) {
         db.entryDao().insert(
             VerseTagEntry(

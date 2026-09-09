@@ -18,6 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -225,21 +228,67 @@ fun SearchPanel(
             is SearchLevel.Chapters -> {
                 var loadingChapter by remember { mutableStateOf<Int?>(null) }
                 val scope = rememberCoroutineScope()
+                var jumpInput by remember { mutableStateOf("") }
 
-                Text(
-                    "Select a chapter",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    lazyGridItems(
-                        items = (1..l.book.chapterCount).toList()
-                    ) { ch ->
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Select a chapter",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        // Jump-to field — only shown for books with many chapters (Psalms 150, Isaiah 66, etc.)
+                        if (l.book.chapterCount > 30) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = jumpInput,
+                                    onValueChange = { v ->
+                                        if (v.length <= 3 && v.all { it.isDigit() }) jumpInput = v
+                                    },
+                                    placeholder = { Text("Go to #") },
+                                    singleLine = true,
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                    ),
+                                    modifier = Modifier.width(90.dp),
+                                    textStyle = MaterialTheme.typography.bodyMedium
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = {
+                                        val ch = jumpInput.toIntOrNull()
+                                        if (ch != null && ch in 1..l.book.chapterCount) {
+                                            loadingChapter = ch
+                                            scope.launch {
+                                                if (loadVerses != null) {
+                                                    val verses = loadVerses(l.book.bookIndex, ch)
+                                                    level = if (verses.isNotEmpty())
+                                                        SearchLevel.Verses(l.book, ch, verses)
+                                                    else { onNavigate(l.book.bookIndex, ch, null); level }
+                                                } else {
+                                                    onNavigate(l.book.bookIndex, ch, null)
+                                                }
+                                                loadingChapter = null
+                                            }
+                                        }
+                                    },
+                                    enabled = jumpInput.toIntOrNull()?.let { it in 1..l.book.chapterCount } == true
+                                ) { Text("Go") }
+                            }
+                        }
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(5),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        lazyGridItems(
+                            items = (1..l.book.chapterCount).toList()
+                        ) { ch ->
                         val isLoading = loadingChapter == ch
                         Box(
                             Modifier

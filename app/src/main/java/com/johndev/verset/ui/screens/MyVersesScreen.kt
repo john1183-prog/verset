@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -64,11 +65,15 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
         selectedEntryIds = emptySet()
     }
 
+    var isExporting by remember { mutableStateOf(false) }
+
     fun runPdfExport(request: PdfExportRequest, theme: com.johndev.verset.export.PdfTheme) {
         scope.launch {
+            isExporting = true
             val ok = withContext(Dispatchers.IO) {
                 PdfExporter.export(context, request.title, request.entries, theme) != null
             }
+            isExporting = false
             snackbarHostState.showSnackbar(if (ok) "Saved PDF to Downloads/Verset" else "Export failed")
         }
     }
@@ -139,32 +144,73 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                             Text("No tags yet. Tap a verse in Read to classify it.", style = MaterialTheme.typography.bodyMedium)
                         }
                     } else if (showAllVerses) {
+                        // Group entries by tag so the "All Verses" view has visual
+                        // structure instead of a flat undifferentiated scroll.
+                        val grouped = remember(allEntries, tags) {
+                            allEntries.groupBy { entry ->
+                                tags.find { it.id == entry.tagId }
+                            }.entries.sortedBy { it.key?.name ?: "?" }
+                        }
                         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                            items(allEntries, key = { it.id }) { entry ->
-                                val tagName = tags.find { it.id == entry.tagId }?.name ?: "?"
-                                EntryRow(
-                                    entry = entry,
-                                    tagNameLabel = tagName,
-                                    selectionMode = selectionMode,
-                                    selected = selectedEntryIds.contains(entry.id),
-                                    onToggleSelect = { toggleEntrySelection(entry.id) },
-                                    onExportImage = { themePickerFor = entry },
-                                    onDelete = { scope.launch { repository.deleteEntry(entry) } },
-                                    onSaveNote = { newNote -> scope.launch { repository.updateEntry(entry.copy(note = newNote)) } },
-                                    onReadInContext = { onReadInContext((entry.verseId / 1_000_000L).toInt(), entry.chapter) },
-                                    onShareText = {
-                                        val text = "\"${entry.verseText}\"\n— ${entry.book} ${entry.chapter}:${entry.verse}"
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, text)
-                                        }
-                                        context.startActivity(android.content.Intent.createChooser(intent, "Share verse"))
-                                    }
-                                )
-                                HorizontalDivider()
-                            }
                             if (allEntries.isEmpty()) {
                                 item { Text("Nothing saved yet.", Modifier.padding(vertical = 16.dp)) }
+                            }
+                            grouped.forEach { (tag, groupEntries) ->
+                                item(key = "header_${tag?.id}") {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 20.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (tag != null) {
+                                            Box(
+                                                Modifier
+                                                    .size(10.dp)
+                                                    .background(
+                                                        runCatching { androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(tag.colorHex)) }
+                                                            .getOrDefault(MaterialTheme.colorScheme.secondary),
+                                                        androidx.compose.foundation.shape.CircleShape
+                                                    )
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            tag?.name?.uppercase() ?: "UNTAGGED",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "${groupEntries.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                }
+                                items(groupEntries, key = { it.id }) { entry ->
+                                    EntryRow(
+                                        entry = entry,
+                                        tagNameLabel = null, // already shown in section header
+                                        selectionMode = selectionMode,
+                                        selected = selectedEntryIds.contains(entry.id),
+                                        onToggleSelect = { toggleEntrySelection(entry.id) },
+                                        onExportImage = { themePickerFor = entry },
+                                        onDelete = { scope.launch { repository.deleteEntry(entry) } },
+                                        onSaveNote = { newNote -> scope.launch { repository.updateEntry(entry.copy(note = newNote)) } },
+                                        onReadInContext = { onReadInContext((entry.verseId / 1_000_000L).toInt(), entry.chapter) },
+                                        onShareText = {
+                                            val text = "\"${entry.verseText}\"\n— ${entry.book} ${entry.chapter}:${entry.verse}"
+                                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                                            }
+                                            context.startActivity(android.content.Intent.createChooser(intent, "Share verse"))
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
                             }
                         }
                     } else {
@@ -172,6 +218,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                             items(tags, key = { it.id }) { tag ->
                                 var confirmDelete by remember { mutableStateOf(false) }
                                 var editing by remember { mutableStateOf(false) }
+                                var merging by remember { mutableStateOf(false) }
                                 ListItem(
                                     leadingContent = {
                                         Box(
@@ -188,6 +235,9 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                     modifier = Modifier.clickable { selectedTagId = tag.id },
                                     trailingContent = {
                                         Row {
+                                            IconButton(onClick = { merging = true }) {
+                                                Icon(Icons.Filled.CallMerge, contentDescription = "Merge tag")
+                                            }
                                             IconButton(onClick = { editing = true }) {
                                                 Icon(Icons.Filled.Edit, contentDescription = "Edit tag")
                                             }
@@ -198,6 +248,35 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                     }
                                 )
                                 HorizontalDivider()
+                                if (merging) {
+                                    AlertDialog(
+                                        onDismissRequest = { merging = false },
+                                        title = { Text("Merge \"${tag.name}\" into…") },
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    "All verses under \"${tag.name}\" will move to the selected tag. \"${tag.name}\" will then be deleted.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier.padding(bottom = 12.dp)
+                                                )
+                                                tags.filter { it.id != tag.id }.forEach { target ->
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                repository.mergeTag(tag, target)
+                                                                snackbarHostState.showSnackbar("Merged into \"${target.name}\"")
+                                                            }
+                                                            merging = false
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) { Text(target.name) }
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {},
+                                        dismissButton = { TextButton(onClick = { merging = false }) { Text("Cancel") } }
+                                    )
+                                }
                                 if (confirmDelete) {
                                     AlertDialog(
                                         onDismissRequest = { confirmDelete = false },
@@ -361,6 +440,21 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                         runPdfExport(request, theme)
                         pdfExportRequest = null
                     }
+                )
+            }
+
+            if (isExporting) {
+                AlertDialog(
+                    onDismissRequest = { /* non-cancelable while in progress */ },
+                    title = { Text("Exporting…") },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(16.dp))
+                            Text("Generating your PDF, this may take a moment.")
+                        }
+                    },
+                    confirmButton = {}
                 )
             }
         }
