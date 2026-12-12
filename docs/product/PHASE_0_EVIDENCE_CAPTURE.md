@@ -1,0 +1,169 @@
+# Verset Phase 0 Evidence Capture Checklist
+
+**Status:** Preparation checklist; no application changes authorized  
+**Recorded:** 2026-12-12  
+**Branch:** `docs/workspace-ux-spec-v1`  
+**Baseline:** `main` at `47e3625709feb51ba87d03c729b50fd3baf676b1`
+
+This checklist turns Phase 0 of `IMPLEMENTATION_PLAN.md` into a reproducible evidence-gathering task. It must be completed against the unmodified baseline before production schema or runtime changes are proposed.
+
+## 1. Safety boundaries
+
+- Work from a clean checkout of the baseline commit or a separate worktree. Do not use the design branch as the application test branch.
+- Do not edit Kotlin, Gradle, Room entities, database version, assets, manifests, Firestore payloads, or runtime behaviour during this phase.
+- Do not run destructive migration or clear application data on a device containing personal study records.
+- Do not upload a real personal database, Firebase credentials, signing keys, tokens, or private notes.
+- Use a clean test install and synthetic tag/note/history content for the database fixture.
+- Keep protected repository rule files unchanged.
+- Record command output and failures honestly. A failed or unavailable test is evidence, not a reason to invent a pass.
+
+## 2. Repository and toolchain baseline
+
+- [ ] Record the exact checked-out commit SHA and branch.
+- [ ] Confirm the working tree is clean before any build.
+- [ ] Record Windows version, JDK vendor/version, Gradle wrapper version, Android Gradle Plugin version, Kotlin version, compile SDK, target SDK and min SDK.
+- [ ] Record Android SDK/build-tools versions used by the build.
+- [ ] Inspect repository rules and note their requirements without editing them.
+- [ ] Confirm the app module and application ID from the checked-out Gradle configuration.
+- [ ] Record whether dependencies resolve from cache or require network access.
+
+Suggested Windows PowerShell commands from the repository root:
+
+```powershell
+git status --short --branch
+git rev-parse HEAD
+git branch --show-current
+java -version
+.\gradlew.bat --version
+.\gradlew.bat :app:tasks --all
+```
+
+The final task listing is for confirming actual module task names. Do not assume a task exists if Gradle reports otherwise.
+
+## 3. Baseline build
+
+- [ ] Run the existing debug build without changing source.
+- [ ] Save the complete build log and exit code.
+- [ ] Record build duration and whether dependency downloads occurred.
+- [ ] Record warnings separately from failures.
+- [ ] Record the generated APK path, byte size and SHA-256 checksum.
+- [ ] Install only on a test device/emulator or a device whose app data is safely backed up.
+- [ ] Launch and record startup/crash behaviour.
+
+Suggested command after confirming the module/task:
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+Do not describe the build as reproducible until the same documented environment can repeat it.
+
+## 4. Room v3 schema and sanitized fixture
+
+The source audit reported Room schema version 3. Confirm this from the baseline source and a database actually created by the baseline app.
+
+- [ ] Install the baseline debug APK as a clean test installation.
+- [ ] Launch the app and allow its normal KJV import/initialization to complete.
+- [ ] Create synthetic test records through existing UI flows: multiple tags, multiple tag entries, non-empty and empty notes, special characters, long note text, and reading-history entries.
+- [ ] Where the existing app permits it, include records with non-default timestamps and sync bookkeeping states. Do not fabricate columns that do not exist.
+- [ ] Close the app normally and confirm the database is stable.
+- [ ] Capture SQLite `user_version`, Room version, table names, columns, types, nullability, defaults, primary keys, indices and foreign keys.
+- [ ] Record row counts and representative synthetic values for each user-owned table.
+- [ ] Record the exact database file checksum.
+- [ ] Sanitize the fixture and independently verify that it contains no real user content, authentication material, or cloud credentials.
+- [ ] Store the schema snapshot and sanitized fixture in a test-only location after confirming repository size and privacy policy.
+- [ ] Add a fixture README documenting how it was generated, the baseline commit, device/API level, SQLite version and checksum.
+
+Do not reconstruct the fixture from Kotlin entity declarations alone. The database file and its actual SQLite schema are the evidence.
+
+## 5. Existing feature regression inventory
+
+For each item, record steps, expected result, observed result, screenshots/logs where useful, and pass/fail/not-tested status.
+
+- [ ] KJV import on first launch.
+- [ ] KJV remains readable after process death and airplane-mode restart.
+- [ ] Book/chapter navigation, including first and last chapters.
+- [ ] Reference parsing and navigation, including aliases and multi-verse references.
+- [ ] Single-term, multi-term and phrase search.
+- [ ] Typo-correction fallback and no-result behaviour.
+- [ ] Tag creation, rename, deletion and verse assignment.
+- [ ] Tag-specific note create/edit/display.
+- [ ] Reading-history update and retrieval.
+- [ ] Verse sharing and image-card generation.
+- [ ] PDF export and file readability.
+- [ ] Theme and reader-font preferences after process recreation.
+- [ ] Home-screen widget behaviour.
+- [ ] Firestore sign-in/sync only if test credentials and a safe test project are available.
+- [ ] WorkManager retry/duplicate behaviour only if it can be tested without touching production user data.
+
+Do not treat unavailable Firebase credentials as a product failure. Record the sync path as not tested and inspect its serialization/source code separately.
+
+## 6. Sync compatibility capture
+
+Before any sync changes are proposed:
+
+- [ ] Identify exact Firestore collection/document paths from source.
+- [ ] Record serialized field names and their types.
+- [ ] Record absent-vs-null semantics and ID construction.
+- [ ] Identify create/update/delete behaviour and dirty-flag transitions.
+- [ ] Identify retry and duplicate-delivery behaviour.
+- [ ] Identify conflict resolution and timestamp assumptions.
+- [ ] Identify WorkManager constraints and retry policy.
+- [ ] Confirm whether deletes are represented by tombstones or hard deletes.
+- [ ] Record old-client compatibility assumptions.
+
+Do not copy real user documents into the repository. Use synthetic examples with the same field structure.
+
+## 7. Performance baseline
+
+Capture raw observations before proposing numeric budgets. Use the Tecno Spark 30C as one target device when available, plus a representative emulator or second Android device. Record device model, Android version/API, RAM class, battery level, thermal state, build variant, commit, dataset size and cache state.
+
+- [ ] Cold start: at least 5 repetitions.
+- [ ] Warm start: at least 5 repetitions.
+- [ ] First KJV availability/import duration.
+- [ ] Chapter open and chapter-to-chapter navigation.
+- [ ] Search: exact reference, common term, phrase, multi-term and typo.
+- [ ] Memory after launch, import and repeated navigation.
+- [ ] Continuous screen-on idle behaviour and whether the app prevents sleep globally.
+- [ ] Offline launch and reading.
+- [ ] Process death/relaunch recovery.
+- [ ] Thermal behaviour during a sustained reading/search session.
+
+For every measurement, retain individual observations and report median and p95 where the sample size supports it. Five repetitions are an initial exploratory baseline, not a statistically strong performance claim. Increase repetitions for any result used to set a release budget.
+
+## 8. Required evidence bundle
+
+The Phase 0 report should contain:
+
+1. Baseline commit and clean-tree evidence.
+2. Toolchain/environment record.
+3. Build log, exit code, APK size and checksum.
+4. Verified Room v3 schema snapshot.
+5. Sanitized database fixture and generation instructions.
+6. Feature regression matrix with pass/fail/not-tested statuses.
+7. Sync field/behaviour inventory using synthetic examples.
+8. Raw performance measurements and device details.
+9. Known failures, blockers and deviations from the checklist.
+10. A concise recommendation for Phase 1 scope.
+
+Do not include private user databases, real notes, credentials, signing files, or Firebase secrets in the evidence bundle.
+
+## 9. Phase 0 exit gate
+
+Phase 0 is complete only when:
+
+- The baseline build is reproducible in a documented environment.
+- The actual v3 schema and sanitized fixture are captured and verified.
+- Critical existing features have a recorded regression baseline.
+- Sync semantics are understood well enough to avoid accidental payload incompatibility, or sync is explicitly excluded from the first implementation scope.
+- Baseline performance observations exist for the target device class, with limitations clearly stated.
+- Protected repository rules remain unchanged.
+- The Phase 1 proposal names exact files, tests, expected changes, rollback strategy and acceptance criteria.
+
+A missing physical device, unavailable cloud test project, or inaccessible production data must be reported as a limitation. Do not bypass privacy or safety boundaries to make the checklist appear complete.
+
+## 10. Next phase boundary
+
+Phase 1 may add test infrastructure, regression tests and Room schema export. It must not alter production schema or user-facing runtime behaviour. The v3 fixture must be available before any migration test is treated as authoritative.
+
+Implementation still requires explicit product-owner approval under `IMPLEMENTATION_PLAN.md`.
