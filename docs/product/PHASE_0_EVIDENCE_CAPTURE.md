@@ -218,3 +218,23 @@ The detailed log for run #43 reports that Gradle could not resolve plugin `org.j
 <ins>Partial remote source/CI inventory complete; Phase 0 remains open.</ins>
 
 The next safe action is to reproduce the CI plugin-resolution failure and capture the actual baseline database fixture in a controlled local Android environment. Phase 1 test/CI modifications remain blocked until those baseline inputs are available. This prevents us from building migration tests around an invented schema and prevents a test-infrastructure change from masking a pre-existing build failure.
+
+
+### CI follow-up: retry and source-level failure (2026-12-12)
+
+The failed build job from baseline run #43 was retried. The latest attempt completed dependency/plugin setup and reached Kotlin compilation, then failed in `app/src/main/java/com/johndev/verset/ui/screens/SearchPanel.kt`:
+
+- Line 340, column 13: `Expecting an element`.
+- Line 340, column 35: `Unexpected tokens`.
+- Line 424, column 2: `Expecting '}'`.
+- Failing Gradle task: `:app:kspDebugKotlin`.
+
+The Android CI run for the design branch's latest documentation commit (#58, run ID `49016700202`) independently reached the same source file and reported the same three parser errors. The baseline retry and design-branch run therefore agree on a source-level Kotlin syntax failure. The file blob SHA is identical on `main` and `docs/workspace-ux-spec-v1` (`50072e6b7f5a1d67913da010b348835c8a208cb7`), confirming that the documentation branch did not introduce this failure.
+
+Source inspection indicates the `SearchLevel.Chapters` branch opens at line 228, but the nesting closes the chapter grid and its containing Column without closing the `when` branch before the `is SearchLevel.Verses ->` branch begins at line 340. This is a likely missing closing brace immediately before the Level 3 comment. Treat that as a diagnosis from source inspection, not as a verified fix: no source file was changed and no corrected build was run.
+
+This follow-up supersedes the earlier interpretation that plugin resolution was the only known cause for run #43. The first captured attempt reported plugin resolution trouble; the retried attempt passed setup and exposed the Kotlin parser failure. The evidence now shows that the build is not merely blocked at dependency resolution. Do not upgrade Kotlin or AGP on this evidence. Record the existing source defect as a baseline blocker and resolve it in a separately reviewed, narrowly scoped source-fix step before Phase 1 test infrastructure is added.
+
+### Updated Phase 0 assessment
+
+Remote repository and CI evidence is stronger, but Phase 0 remains open. The baseline application does not currently compile in CI. A local build, real Room v3 fixture, and device regression evidence are still missing. Phase 1 remains blocked until the baseline build blocker is repaired and the actual v3 database fixture is captured; otherwise new tests could merely codify a broken baseline or fabricate migration assumptions.
