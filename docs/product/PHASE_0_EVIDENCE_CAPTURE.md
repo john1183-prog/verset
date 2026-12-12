@@ -167,3 +167,54 @@ A missing physical device, unavailable cloud test project, or inaccessible produ
 Phase 1 may add test infrastructure, regression tests and Room schema export. It must not alter production schema or user-facing runtime behaviour. The v3 fixture must be available before any migration test is treated as authoritative.
 
 Implementation still requires explicit product-owner approval under `IMPLEMENTATION_PLAN.md`.
+
+
+## 11. Remote repository inspection record (2026-12-12)
+
+This subsection records what could be verified through GitHub repository and Actions inspection. It does not substitute for a local build or physical-device capture.
+
+### Verified repository facts
+
+- Baseline commit inspected: `47e3625709feb51ba87d03c729b50fd3baf676b1`.
+- Repository default branch is `main`; repository is public.
+- Root Gradle plugins: Android Gradle Plugin 8.7.2, Kotlin Android 1.9.24, KSP 1.9.24-1.0.20, Google Services 4.4.2.
+- App configuration: namespace/application ID `com.johndev.verset`, compile SDK 35, target SDK 35, min SDK 24, Java/Kotlin target 17.
+- Room runtime/compiler: 2.6.1. The `AppDatabase` declaration includes Verse, BookMeta, Tag, VerseTagEntry and ReadingHistoryEntry, version 3, `exportSchema = true`.
+- Migration 1→2 creates `reading_history`. Migration 2→3 repoints entries from duplicate tag rows to the lowest-ID tag, deletes duplicate tag rows, then creates a unique index on `tags.name`. This is historical v3 migration behaviour and must be represented in migration test history; do not rerun or reinterpret it as a v3→v4 strategy.
+- `VerseTagEntry` contains its local ID, legacy verse ID, copied book/chapter/verse/text, tag ID, note, created/updated timestamps, nullable remote ID and dirty flag. Its declared foreign key is to Tag with cascade delete; no Verse foreign key is declared in the inspected entity.
+- `ReadingHistoryEntry` uses book index as its primary key and stores book, chapter and viewed timestamp.
+- Existing sync pulls remote entries before pushing dirty entries, reads from `users/{uid}/entries`, serializes the `VerseTagEntry` data class, and resolves a remote/local conflict by comparing `updatedAt`. Tags are written under `users/{uid}/tags`. No deletion tombstone path was observed in the inspected implementation.
+- The checked-in Android CI workflow currently runs a debug APK build and uploads the APK. It does not invoke unit or instrumentation tests.
+- Test dependencies are declared in the app Gradle file, but repository code search did not locate a `src/test` test suite at the inspected baseline.
+- The README says Room schema JSON should be generated under `app/schemas/` and committed once it appears. Repository search found the README reference but no tracked schema JSON at the baseline.
+- The README documents a Gradle CLI build command. The expected `gradle/wrapper/gradle-wrapper.properties` path was not found at the baseline, so a checked-in Gradle Wrapper has not been verified.
+- The three paths `.agents/rules/backend-rules.md`, `.agents/rules/frontend-rules.md` and `.agents/rules/verification-rules.md` returned GitHub 404 on both `main` and the design branch. Their current repository presence/location is therefore unverified. No attempt was made to create, alter or delete them.
+
+### CI evidence
+
+Two Android CI runs associated with the baseline commit were returned by GitHub Actions:
+
+| Run | Result | Evidence |
+|---|---|---|
+| #43 (`48982539013`) | Failed | Build debug APK step failed; setup and secret-injection steps completed; artifact upload skipped |
+| #42 (`34300482502`) | Failed | Build debug APK step failed; setup and secret-injection steps completed; detailed log retrieval returned HTTP 410 |
+
+The detailed log for run #43 reports that Gradle could not resolve plugin `org.jetbrains.kotlin.android:1.9.24` from the configured plugin repositories. This establishes a plugin-resolution failure in that CI run. It does **not** establish that the Kotlin plugin version is invalid or that the application source fails compilation. The underlying repository/network/plugin-resolution cause remains unverified. Run #42 has the same failing build step, but its detailed log could not be retrieved, so its root cause is unknown.
+
+**Phase 0 consequence:** baseline CI is not currently a passing build signal. Before changing dependencies or source, reproduce the failure and determine whether it is transient repository/network resolution, repository configuration, or a real version/artifact issue. Do not blindly upgrade Kotlin or AGP to silence an unclassified resolution failure.
+
+### Still not captured
+
+- No local checkout/build was executed by this remote inspection.
+- No APK was generated or installed during this work.
+- No actual Room v3 database file, SQLite `user_version`, schema snapshot, row counts or sanitized fixture was captured.
+- No physical-device regression pass was performed.
+- No startup/import/search/memory/battery/thermal measurements were collected.
+- No Firebase test project or synthetic remote-document round-trip was exercised.
+- No exact upstream KJV source commit/license review was completed.
+
+### Current Phase 0 assessment
+
+<ins>Partial remote source/CI inventory complete; Phase 0 remains open.</ins>
+
+The next safe action is to reproduce the CI plugin-resolution failure and capture the actual baseline database fixture in a controlled local Android environment. Phase 1 test/CI modifications remain blocked until those baseline inputs are available. This prevents us from building migration tests around an invented schema and prevents a test-infrastructure change from masking a pre-existing build failure.
