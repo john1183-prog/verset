@@ -66,6 +66,8 @@ This is a dependency map, not a mandate to run every stream serially. Work may p
 
 **Purpose:** establish exactly what exists before changing it.
 
+The reproducible task list, safety boundaries, suggested commands, fixture requirements, regression inventory, performance capture and exit gate are specified in `PHASE_0_EVIDENCE_CAPTURE.md`. Use that checklist as the execution record for this phase.
+
 Work:
 - Confirm branch/commit and inspect protected repository rules.
 - Reproduce the baseline debug build and record toolchain.
