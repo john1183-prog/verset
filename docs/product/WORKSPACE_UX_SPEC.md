@@ -513,6 +513,12 @@ For routine details, make a conservative decision, record the rationale, and con
 
 ## 21. Current project phase
 
-**Current phase: UX specification and design validation.**
+**Current phase: design specification complete; implementation readiness review complete; Phase 0 evidence capture pending.**
 
-No application code, dependencies, schema, or runtime behaviour have been changed by this specification. The next work is to map the agreed UX against the existing repository, identify what can be preserved, identify genuine gaps, and validate the remaining screen-level details before any implementation plan is approved.
+The product/UX direction, existing-feature mapping, screen flows/layouts, passage identity/provenance, resource-pack lifecycle, personal-data/session/backup/sync contracts, migration/verification plan, consolidated implementation sequence, and open-decision register are documented on `docs/workspace-ux-spec-v1`.
+
+The design branch has been compared with `main`. It contains documentation additions only; no application code, dependencies, database schema, assets, or runtime behaviour have been changed.
+
+The next step is Phase 0 evidence capture from the existing application: reproduce the baseline build, capture a real Room v3 database/schema fixture, inspect protected repository rules without modifying them, verify current sync payload semantics, and record baseline behaviour/performance on representative hardware. These tasks must be completed before schema implementation or a claim of implementation readiness.
+
+See `DESIGN_READINESS_REVIEW.md` for the cross-document review and remaining gates, and `IMPLEMENTATION_PLAN.md` for the proposed phase sequence. Implementation still requires explicit product-owner approval.
