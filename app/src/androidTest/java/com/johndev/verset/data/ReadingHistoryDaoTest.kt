@@ -3,6 +3,9 @@ package com.johndev.verset.data
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.johndev.verset.repository.BibleRepository
+import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
