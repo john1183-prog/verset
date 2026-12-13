@@ -83,17 +83,11 @@ class DatabaseMigrationTest {
 
         try {
             val database = helper.writableDatabase
-            val columns = mutableMapOf<String, Pair<String, Int>>()
-            database.query("PRAGMA table_info(resource_releases)").use { cursor ->
-                val nameIndex = cursor.getColumnIndexOrThrow("name")
-                val typeIndex = cursor.getColumnIndexOrThrow("type")
-                val notNullIndex = cursor.getColumnIndexOrThrow("notnull")
-                while (cursor.moveToNext()) {
-                    columns[cursor.getString(nameIndex)] =
-                        cursor.getString(typeIndex) to cursor.getInt(notNullIndex)
-                }
-            }
-            assertFalse("The version-1 schema must not already contain the new column", columns.containsKey("contentSha256"))
+            val columns = columnsAfterMigration(database)
+            assertFalse(
+                "The version-1 schema must not already contain the new column",
+                columns.containsKey("contentSha256")
+            )
 
             AppDatabase.MIGRATION_1_2.migrate(database)
 
@@ -127,15 +121,13 @@ class DatabaseMigrationTest {
                     cursor.getString(0)
                 }
             )
-            assertEquals(
-                "Existing resource-release indexes must remain present",
-                2,
-                database.query("PRAGMA index_list(resource_releases)").use { cursor ->
-                    var count = 0
-                    while (cursor.moveToNext()) count++
-                    count
-                }
-            )
+            val indexNames = mutableSetOf<String>()
+            database.query("PRAGMA index_list(resource_releases)").use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) indexNames += cursor.getString(nameIndex)
+            }
+            assertTrue(indexNames.contains("index_resource_releases_resourceId"))
+            assertTrue(indexNames.contains("index_resource_releases_resourceId_version"))
         } finally {
             helper.close()
         }
