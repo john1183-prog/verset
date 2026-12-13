@@ -45,7 +45,7 @@ object BibleLoader {
             val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
 
             val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
-            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(releaseId)) return
+            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId)) return
             if (activeRelease?.releaseId == releaseId) {
                 // A matching hash does not excuse damaged local rows. Remove the
                 // incomplete release so the transaction below can rebuild it.
@@ -55,7 +55,7 @@ object BibleLoader {
             // Reuse an already verified release only after checking its complete corpus.
             val existingRelease = db.resourceDao().releaseById(releaseId)
             if (existingRelease != null) {
-                if (existingRelease.isVerified && isReleaseContentComplete(releaseId)) {
+                if (existingRelease.isVerified && isReleaseContentComplete(db, releaseId)) {
                     db.withTransaction {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
@@ -285,7 +285,7 @@ object BibleLoader {
         }
     }
 
-    private suspend fun isReleaseContentComplete(releaseId: String): Boolean {
+    private suspend fun isReleaseContentComplete(db: AppDatabase, releaseId: String): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
         return release.isVerified &&
             db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
