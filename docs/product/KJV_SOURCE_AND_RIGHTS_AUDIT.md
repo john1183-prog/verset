@@ -1,41 +1,70 @@
 # KJV Source and Rights Audit
 
-**Status:** Evidence recorded; bundled-content lineage and territorial clearance remain unresolved.  
+**Status:** Exact source lineage and text match verified; territorial distribution clearance remains a release gate.  
 **Recorded:** 2026-12-13  
 **Applies to:** `app/src/main/assets/kjv_books.json` and `app/src/main/assets/kjv_verses.json`
 
-This note records repository evidence. It is not a legal opinion or a declaration that the bundled text is cleared for every territory.
+This records empirical repository evidence. It is not a legal opinion or a declaration that the Authorized Version is cleared for distribution in every territory.
 
-## Current application evidence
+## 1. Pinned source and license
 
-The original Verset README named [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv) as the KJV source. The v2 loader preserves that attribution but correctly leaves the exact source revision and licence for the bundled bytes unverified.
+The original Verset README named [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv) as the source.
 
-The current application assets are transformed files:
-- `kjv_books.json` contains indexed book metadata.
-- `kjv_verses.json` is a flattened array of records containing book index, book name, chapter, verse and text.
+The source snapshot used for attribution is pinned to commit:
 
-The upstream repository README describes 66 books stored as separate per-book JSON files and a separate book-name array. The upstream per-book format is nested by chapter and verse. This establishes a plausible source relationship, not exact lineage. A matching sample verse is not a complete corpus comparison.
+`a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9`
 
-The runtime SHA-256 manifest identifies the exact packaged bytes and detects later changes. It does not prove which source revision produced those bytes.
+This commit contains the repository's root MIT `LICENSE`. The 66 per-book JSON files have the same Git blob IDs at this commit as at the earlier data-format commit `c7931d0ce6be39f039d50da59f1df909066a969c`. The 66 data files therefore did not change between the snapshot used for the content comparison and the commit that includes the MIT notice.
 
-## Upstream repository findings
+The pinned source contains:
+- `Books.json`, the ordered 66-book name list.
+- 66 per-book JSON files, each containing chapter and verse objects.
+- A root MIT license, copyright (c) 2019 Arul John.
 
-The upstream repository's GitHub metadata identifies its licence as MIT, and its root [LICENSE](https://github.com/aruljohn/Bible-kjv/blob/a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9/LICENSE) contains the MIT grant and the notice requirement:
+The exact source-file Git blob IDs and tree SHA are recorded in [`KJV_SOURCE_MANIFEST.json`](KJV_SOURCE_MANIFEST.json). A copy of the upstream MIT notice is packaged at `app/src/main/assets/licenses/ARULJOHN_BIBLE_KJV_MIT.txt`.
 
-- Copyright holder: Arul John.
-- Copyright notice year: 2019.
-- Licence: MIT.
-- Copies or substantial portions must include the copyright and permission notice.
+## 2. Full-corpus comparison
 
-Relevant repository history:
-- `c7931d0ce6be39f039d50da59f1df909066a969c` records the change to the per-verse `text` field.
-- `a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9` adds the root MIT licence.
+The local flattened assets were compared against all 66 upstream book files, not sampled.
 
-These are useful upstream reference points. Neither is asserted to be the exact revision used to produce Verset's flattened assets. The application does not currently record a reproducible transform script, source-file hashes, or a pinned source revision for those assets.
+The comparison used the ordered book index, chapter number and verse number as the record key, then compared the verse text using exact, case-sensitive string equality. No punctuation, whitespace, spelling or Unicode normalization was applied.
 
-Because that chain is incomplete, do not set the packaged Bible resource's `licenseId` to MIT or claim that the biblical text itself is licensed under MIT yet. The MIT notice applies to the upstream repository's licensed material; it does not, by itself, settle every right in an underlying Bible text or every territory in which that text is distributed.
+| Check | Result |
+|---|---:|
+| Upstream books | 66 |
+| Local books | 66 |
+| Upstream verse records | 31,102 |
+| Local verse records | 31,102 |
+| Missing local records | 0 |
+| Extra local records | 0 |
+| Duplicate source identities | 0 |
+| Duplicate local identities | 0 |
+| Text differences | 0 |
+| Book order differences | 0 |
 
-## Territorial rights warning
+The source book list and local book order also match. All 31,102 verse texts compared exactly.
+
+This establishes that the bundled content matches the pinned upstream dataset snapshot. It does **not** establish that every territory permits every distribution of the underlying Authorized Version text.
+
+## 3. Reproducibility
+
+The verification is reproducible with the dependency-free script:
+
+`tools/verify_kjv_assets.py`
+
+It accepts an upstream checkout and the local Android assets directory. It checks book order, book/chapter metadata, chapter and verse numbering, duplicate keys, missing/extra records and exact verse-text equality.
+
+The Android CI build job checks out the pinned upstream commit and runs the verifier before building the APK. Unit tests cover exact match, text-difference detection and duplicate-identity detection.
+
+The app remains offline at runtime. The upstream checkout is only a CI verification input; Bible reading does not depend on the upstream repository or an internet connection.
+
+## 4. What the MIT notice covers
+
+The upstream repository publishes an MIT license and requires its copyright and permission notice to accompany copies or substantial portions of the licensed repository material. The notice is retained in the app assets.
+
+The resource metadata identifies MIT as the licence of the structured upstream dataset. This must not be presented as proof that the underlying biblical text has unrestricted global distribution rights. Dataset licensing and rights in the Authorized Version text are distinct questions.
+
+## 5. Territory-specific rights warning
 
 The UK treatment of the Authorized (King James) Version is distinct from ordinary public-domain assumptions. Cambridge University Press states that rights in the Authorized Version are vested in the Crown and administered in the UK by Cambridge as the Crown's patentee under Royal Letters Patent. Its published rights notice says permission is required for uses outside the stated limited exceptions.
 
@@ -45,18 +74,15 @@ Primary references:
 - [Cambridge University Press KJV copyright notice](https://assets.cambridge.org/97805211/63347/copyright/9780521163347_copyright_info.pdf)
 - [GOV.UK: Copyright notice, duration of copyright term](https://www.gov.uk/government/publications/copyright-notice-duration-of-copyright-term/copyright-notice-duration-of-copyright-term)
 
-This is a UK-specific release concern. Do not generalize it to all countries, and do not infer that another territory is automatically cleared. Distribution markets must be reviewed separately.
+This is a UK-specific warning. It must not be generalized to Nigeria or any other country. The copyright position in other distribution markets has not been assessed here.
 
-## Required work before production distribution
+## 6. Production release requirements
 
-1. Reconstruct the transformation from a pinned upstream commit, or identify the actual source used to create the local assets.
-2. Compare all 66 books and every verse against the pinned source, reporting missing, extra, duplicate and text-different records. Keep structural completeness checks separate from textual identity checks.
-3. Preserve the relevant upstream MIT notice if the bundled structured dataset is confirmed to be derived from that repository.
-4. Decide the app's supported distribution territories. Obtain appropriate rights advice and permissions for UK distribution where required, or make a deliberate distribution/source choice before release.
-5. Only then populate user-facing licence and attribution metadata. The Library must distinguish the source dataset's licence, the text edition, and any territory-specific permission requirement.
+Before production distribution:
+1. Record the actual supported countries/territories.
+2. Obtain appropriate rights advice for each market where the Authorized Version's text rights may differ.
+3. Obtain any permissions required for UK distribution, or exclude the UK from distribution until that question is resolved.
+4. In the Library UI, distinguish the upstream dataset's MIT notice from the Bible edition's territory-specific rights status.
+5. Do not display a global "public domain" or "rights cleared" claim.
 
-Until these steps are complete:
-- Keep source revision metadata unclaimed.
-- Keep the packaged resource's licence unclaimed rather than guessing.
-- Do not describe the KJV corpus as globally rights-cleared.
-- Continue to run corpus integrity tests, while clearly stating that they prove structure and completeness rather than textual authenticity or distribution rights.
+The source and text matching work is complete. Territorial distribution clearance remains open.
