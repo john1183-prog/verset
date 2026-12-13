@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
@@ -46,9 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 @Composable
@@ -192,6 +196,11 @@ fun LibraryScreen(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var showCreateCollection by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
+    var selectedCollectionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCollectionItemsFlow = remember(selectedCollectionId) {
+        selectedCollectionId?.let { repository.collectionItemsFlow(it) } ?: flowOf(emptyList<CollectionItemView>())
+    }
+    val selectedCollectionItems by selectedCollectionItemsFlow.collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -229,23 +238,70 @@ fun LibraryScreen(
                 }
             }
             else -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Button(onClick = { showCreateCollection = true }) { Text("New collection") }
-                }
-                if (collections.isEmpty()) EmptyLibraryMessage("Create collections to group passages and study material.") else LazyColumn {
-                    items(collections, key = { it.collectionId }) { item ->
-                        androidx.compose.material3.ListItem(
-                            headlineContent = { Text(item.name) },
-                            supportingContent = { Text("${item.itemCount} items") },
-                            trailingContent = {
-                                IconButton(onClick = { scope.launch { repository.deleteCollection(item.collectionId) } }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
-                                }
+                if (selectedCollectionId != null) {
+                    val selectedCollection = collections.firstOrNull { it.collectionId == selectedCollectionId }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { selectedCollectionId = null }) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = "Back to collections")
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(selectedCollection?.name ?: "Collection", style = MaterialTheme.typography.titleMedium)
+                            selectedCollection?.description?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        )
+                        }
+                        IconButton(onClick = {
+                            selectedCollectionId?.let { id -> scope.launch { repository.deleteCollection(id) } }
+                            selectedCollectionId = null
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
+                        }
+                    }
+                    if (selectedCollectionItems.isEmpty()) {
+                        EmptyLibraryMessage("This collection is empty. Add passages from the reader to build it.")
+                    } else {
+                        LazyColumn {
+                            items(selectedCollectionItems, key = { it.targetKey }) { item ->
+                                androidx.compose.material3.ListItem(
+                                    headlineContent = { Text(item.referenceSnapshot) },
+                                    supportingContent = { item.textSnapshot?.let { Text(it, maxLines = 3) } },
+                                    modifier = Modifier.clickable { onOpenReference(item.referenceSnapshot) },
+                                    trailingContent = {
+                                        IconButton(onClick = {
+                                            selectedCollectionId?.let { id ->
+                                                scope.launch { repository.removeFromCollection(id, item.targetKey) }
+                                            }
+                                        }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Remove from collection")
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(onClick = { showCreateCollection = true }) { Text("New collection") }
+                    }
+                    if (collections.isEmpty()) EmptyLibraryMessage("Create collections to group passages and study material.") else LazyColumn {
+                        items(collections, key = { it.collectionId }) { item ->
+                            androidx.compose.material3.ListItem(
+                                headlineContent = { Text(item.name) },
+                                supportingContent = { Text("${item.itemCount} items") },
+                                modifier = Modifier.clickable { selectedCollectionId = item.collectionId },
+                                trailingContent = {
+                                    IconButton(onClick = { scope.launch { repository.deleteCollection(item.collectionId) } }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -282,13 +338,19 @@ fun LibraryScreen(
 }
 
 @Composable
-fun MyStudyScreen(repository: StudyRepository) {
+fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit) {
     val notes by repository.notesFlow().collectAsState(initial = emptyList())
     val sessions by repository.sessionsFlow().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var showNewNote by remember { mutableStateOf(false) }
     var noteTitle by remember { mutableStateOf("") }
     var noteBody by remember { mutableStateOf("") }
+    var editingNoteId by remember { mutableStateOf<String?>(null) }
+    var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedSessionTargetsFlow = remember(selectedSessionId) {
+        selectedSessionId?.let { repository.sessionTargetsFlow(it) } ?: flowOf(emptyList())
+    }
+    val selectedSessionTargets by selectedSessionTargetsFlow.collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -304,7 +366,10 @@ fun MyStudyScreen(repository: StudyRepository) {
         } else {
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 items(sessions, key = { it.sessionId }) { session ->
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Card(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { selectedSessionId = session.sessionId }
+                    ) {
                         Column(Modifier.padding(12.dp)) {
                             Text(session.title, style = MaterialTheme.typography.titleSmall)
                             Text(
@@ -338,6 +403,41 @@ fun MyStudyScreen(repository: StudyRepository) {
             }
         }
 
+        selectedSessionId?.let { sessionId ->
+            val selectedSession = sessions.firstOrNull { it.sessionId == sessionId }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(selectedSession?.title ?: "Study session", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { selectedSessionId = null }) { Text("Close") }
+            }
+            if (selectedSessionTargets.isEmpty()) {
+                Text(
+                    "No passages have been added to this session yet. Add them from a passage's study actions.",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                    items(selectedSessionTargets, key = { it.targetKey }) { target ->
+                        androidx.compose.material3.ListItem(
+                            headlineContent = { Text(target.referenceSnapshot) },
+                            supportingContent = { target.textSnapshot?.let { Text(it, maxLines = 2) } },
+                            modifier = Modifier.clickable { onOpenReference(target.referenceSnapshot) },
+                            trailingContent = {
+                                IconButton(onClick = {
+                                    scope.launch { repository.removeTargetFromSession(sessionId, target.targetKey) }
+                                }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remove passage from session")
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -354,6 +454,12 @@ fun MyStudyScreen(repository: StudyRepository) {
                     androidx.compose.material3.ListItem(
                         headlineContent = { Text(note.title.ifBlank { "Untitled note" }) },
                         supportingContent = { Text(note.body, maxLines = 3) },
+                        modifier = Modifier.clickable {
+                            editingNoteId = note.noteId
+                            noteTitle = note.title
+                            noteBody = note.body
+                            showNewNote = true
+                        },
                         trailingContent = {
                             IconButton(onClick = { scope.launch { repository.deleteNote(note.noteId) } }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Delete note")
@@ -367,8 +473,13 @@ fun MyStudyScreen(repository: StudyRepository) {
 
     if (showNewNote) {
         AlertDialog(
-            onDismissRequest = { showNewNote = false },
-            title = { Text("New study note") },
+            onDismissRequest = {
+                showNewNote = false
+                editingNoteId = null
+                noteTitle = ""
+                noteBody = ""
+            },
+            title = { Text(if (editingNoteId == null) "New study note" else "Edit study note") },
             text = {
                 Column {
                     OutlinedTextField(value = noteTitle, onValueChange = { noteTitle = it }, label = { Text("Title") }, singleLine = true)
@@ -379,7 +490,12 @@ fun MyStudyScreen(repository: StudyRepository) {
                 TextButton(
                     enabled = noteTitle.isNotBlank() || noteBody.isNotBlank(),
                     onClick = {
-                        scope.launch { repository.createNote(noteTitle, noteBody) }
+                        scope.launch {
+                            val noteId = editingNoteId
+                            if (noteId == null) repository.createNote(noteTitle, noteBody)
+                            else repository.updateNote(noteId, noteTitle, noteBody)
+                        }
+                        editingNoteId = null
                         noteTitle = ""
                         noteBody = ""
                         showNewNote = false

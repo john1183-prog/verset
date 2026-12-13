@@ -181,7 +181,11 @@ fun VersetNavGraph(
                 }
             }
             composable("my_study") {
-                MyStudyScreen(studyRepository)
+                MyStudyScreen(studyRepository) { reference ->
+                    parseReference(reference, books)?.let { match ->
+                        openReader(match.book.bookIndex, match.chapter, match.verse)
+                    }
+                }
             }
             composable("search") {
                 ScriptureSearchScreen(repository) { bookIndex, chapter, verse ->
