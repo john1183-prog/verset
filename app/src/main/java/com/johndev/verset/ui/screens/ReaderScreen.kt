@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -163,6 +165,8 @@ fun ReaderScreen(
     val verses by repository.chapterFlow(bookIndex, chapter).collectAsState(initial = emptyList())
     val taggedTargetKeys by studyRepository.taggedTargetKeysFlow().collectAsState(initial = emptyList())
     val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
+    val highlights by studyRepository.highlightsFlow().collectAsState(initial = emptyList())
+    val highlightsByTarget = remember(highlights) { highlights.groupBy { it.targetKey } }
     val currentBook = books.find { it.bookIndex == bookIndex }
 
     var searchResults by remember { mutableStateOf<List<Verse>>(emptyList()) }
@@ -425,8 +429,32 @@ fun ReaderScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary
                             )
+                            val verseHighlights = highlightsByTarget[verse.passageKey].orEmpty()
+                            val annotatedVerseText = remember(verse.text, verseHighlights) {
+                                buildAnnotatedString {
+                                    append(verse.text)
+                                    verseHighlights.forEach { highlight ->
+                                        val implicitFullVerseRange =
+                                            highlight.startOffset == null &&
+                                                highlight.endOffset == null &&
+                                                highlight.selectedText == verse.text
+                                        val start = if (implicitFullVerseRange) 0 else highlight.startOffset
+                                        val end = if (implicitFullVerseRange) verse.text.length else highlight.endOffset
+                                        if (
+                                            start != null && end != null &&
+                                            start >= 0 && end > start && end <= verse.text.length &&
+                                            verse.text.substring(start, end) == highlight.selectedText
+                                        ) {
+                                            val highlightColor = runCatching {
+                                                Color(android.graphics.Color.parseColor(highlight.colorHex))
+                                            }.getOrElse { Color(0xFFFFF176) }
+                                            addStyle(SpanStyle(background = highlightColor.copy(alpha = 0.28f)), start, end)
+                                        }
+                                    }
+                                }
+                            }
                             Text(
-                                verse.text,
+                                annotatedVerseText,
                                 style = com.johndev.verset.ui.theme.readerTextStyle(prefs.fontScale),
                                 modifier = Modifier.weight(1f)
                             )

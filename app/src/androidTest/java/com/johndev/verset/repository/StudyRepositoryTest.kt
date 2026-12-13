@@ -467,6 +467,20 @@ class StudyRepositoryTest {
             val assignment = repository.entriesForTarget(target.targetKey).first().single()
             assertEquals(tag.id, assignment.tagId)
             assertEquals("Read the surrounding chapter.", assignment.note)
+
+            repository.addHighlight(
+                target = target,
+                selectedText = verse.text,
+                startOffset = 0,
+                endOffset = verse.text.length,
+                colorHex = "#A5D6A7"
+            )
+            val savedHighlight = repository.highlightsFlow().first().single()
+            assertEquals(target.targetKey, savedHighlight.targetKey)
+            assertEquals(verse.text, savedHighlight.selectedText)
+            assertEquals(0, savedHighlight.startOffset)
+            assertEquals(verse.text.length, savedHighlight.endOffset)
+            assertEquals("#A5D6A7", savedHighlight.colorHex)
             assertEquals(
                 "Compatibility UI projections should derive their temporary numeric key from the stable target snapshot",
                 42_003_016L,

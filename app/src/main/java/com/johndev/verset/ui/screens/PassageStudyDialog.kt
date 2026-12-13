@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,19 @@ fun PassageStudyDialog(
     var feedback by remember { mutableStateOf<String?>(null) }
     var noteTitle by remember { mutableStateOf("") }
     var noteBody by remember { mutableStateOf("") }
+    var highlightColor by remember { mutableStateOf("#FFF176") }
+    val highlights by repository.highlightsFlow().collectAsState(initial = emptyList())
+    val existingFullVerseHighlight = highlights.firstOrNull {
+        it.targetKey == target.targetKey &&
+            it.selectedText == verse.text &&
+                (
+                    (it.startOffset == 0 && it.endOffset == verse.text.length) ||
+                        (it.startOffset == null && it.endOffset == null)
+                )
+    }
+    LaunchedEffect(existingFullVerseHighlight?.highlightId) {
+        existingFullVerseHighlight?.let { highlightColor = it.colorHex }
+    }
 
     val isBookmarked = bookmarks.any { it.targetKey == target.targetKey }
     val openSessions = sessions.filter { it.status == "active" || it.status == "paused" }
@@ -99,6 +114,55 @@ fun PassageStudyDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Save passage note") }
 
+                Text("Highlight entire verse", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "#FFF176" to "Yellow",
+                        "#A5D6A7" to "Green",
+                        "#90CAF9" to "Blue"
+                    ).forEach { (color, label) ->
+                        FilterChip(
+                            selected = highlightColor == color,
+                            onClick = { highlightColor = color },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val existing = existingFullVerseHighlight
+                                if (existing == null) {
+                                    repository.addHighlight(
+                                        target = target,
+                                        selectedText = verse.text,
+                                        startOffset = 0,
+                                        endOffset = verse.text.length,
+                                        colorHex = highlightColor
+                                    )
+                                    feedback = "Verse highlighted."
+                                } else {
+                                    repository.updateHighlight(
+                                        highlightId = existing.highlightId,
+                                        selectedText = verse.text,
+                                        startOffset = 0,
+                                        endOffset = verse.text.length,
+                                        colorHex = highlightColor
+                                    )
+                                    feedback = "Verse highlight updated."
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                feedback = failure.message ?: "Could not save verse highlight."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (existingFullVerseHighlight == null) "Highlight verse" else "Update highlight")
+                }
 
                 Text("Bookmark", style = MaterialTheme.typography.titleSmall)
                 TextButton(
