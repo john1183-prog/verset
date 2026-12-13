@@ -36,12 +36,76 @@ class BibleBootstrapTest {
         assertEquals("Genesis", books.first().name)
         assertEquals("Revelation", books.last().name)
 
+        assertTrue("The active KJV release must be marked verified", activeRelease.isVerified)
+        assertTrue(
+            "The release checksum must be a SHA-256 hex digest",
+            activeRelease.payloadSha256?.matches(Regex("^[0-9a-f]{64}$")) == true
+        )
+
         val verseCount = database.verseDao().countForRelease(activeRelease.releaseId)
-        assertTrue("The KJV import appears incomplete: $verseCount verses", verseCount > 30_000)
+        assertEquals("The standard KJV corpus should contain 31,102 verses", 31_102, verseCount)
+
+        val chapterCount = scalar(
+            database,
+            """
+                SELECT COUNT(*) FROM (
+                    SELECT bookKey, chapterLabel
+                    FROM passage_anchors
+                    WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
+                    GROUP BY bookKey, chapterLabel
+                )
+            """.trimIndent()
+        )
+        assertEquals("The 66-book KJV should contain 1,189 chapters", 1_189L, chapterCount)
+
+        val malformedChapters = scalar(
+            database,
+            """
+                SELECT COUNT(*) FROM (
+                    SELECT bookKey, chapterLabel,
+                           MIN(CAST(startVerseLabel AS INTEGER)) AS firstVerse,
+                           MAX(CAST(startVerseLabel AS INTEGER)) AS lastVerse,
+                           COUNT(*) AS verseRows
+                    FROM passage_anchors
+                    WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
+                    GROUP BY bookKey, chapterLabel
+                    HAVING firstVerse != 1 OR lastVerse != verseRows
+                )
+            """.trimIndent()
+        )
+        assertEquals("Every KJV chapter must have contiguous verse numbering from 1", 0L, malformedChapters)
+
+        val wrongBookChapterCounts = scalar(
+            database,
+            """
+                SELECT COUNT(*) FROM (
+                    SELECT b.bookKey
+                    FROM books b
+                    INNER JOIN canon_profile_books cpb ON cpb.bookKey = b.bookKey
+                    LEFT JOIN (
+                        SELECT bookKey, COUNT(DISTINCT chapterLabel) AS actualChapters
+                        FROM passage_anchors
+                        WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
+                        GROUP BY bookKey
+                    ) actual ON actual.bookKey = b.bookKey
+                    WHERE cpb.profileId = '${BibleResourceIds.KJV_CANON_PROFILE}'
+                      AND COALESCE(actual.actualChapters, 0) != b.chapterCount
+                )
+            """.trimIndent()
+        )
+        assertEquals("Imported chapter totals must match every book's metadata", 0L, wrongBookChapterCounts)
+
+        val genesis11 = database.verseDao().byReference(bookIndex = 0, chapter = 1, verse = 1)
+        assertNotNull("Genesis 1:1 must resolve", genesis11)
+        assertTrue(requireNotNull(genesis11).text.startsWith("In the beginning"))
 
         val john316 = database.verseDao().byReference(bookIndex = 42, chapter = 3, verse = 16)
         assertNotNull("John 3:16 should resolve through its edition-scoped passage anchor", john316)
         assertTrue(requireNotNull(john316).text.startsWith("For God so loved the world"))
+
+        val revelation2221 = database.verseDao().byReference(bookIndex = 65, chapter = 22, verse = 21)
+        assertNotNull("Revelation 22:21 must resolve", revelation2221)
+        assertTrue(requireNotNull(revelation2221).text.startsWith("The grace of our Lord Jesus Christ"))
 
         val searchCount = database.verseDao().countSearch("God AND world", bookIndex = null)
         val searchPage = database.verseDao().search("God AND world", bookIndex = null, limit = 10, offset = 0)
