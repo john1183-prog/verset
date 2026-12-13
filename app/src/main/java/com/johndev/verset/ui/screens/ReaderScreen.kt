@@ -71,6 +71,7 @@ fun ReaderScreen(
     var chapter by rememberSaveable { mutableStateOf(prefs.lastChapter) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var verseToTag by remember { mutableStateOf<Verse?>(null) }
+    var verseToStudy by remember { mutableStateOf<Verse?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchThisBookOnly by rememberSaveable { mutableStateOf(false) }
@@ -446,6 +447,7 @@ fun ReaderScreen(
                                 prefs = prefs,
                                 onDismiss = { showVerseMenu = false },
                                 onTag = { verseToTag = verse; showVerseMenu = false },
+                                onStudy = { verseToStudy = verse; showVerseMenu = false },
                                 onStartSelection = {
                                     selectionMode = true
                                     selectedVerseIds = setOf(verse.id)
@@ -485,6 +487,13 @@ fun ReaderScreen(
 
     verseToTag?.let { verse ->
         TagVerseDialog(verse = verse, repository = studyRepository, onDismiss = { verseToTag = null })
+    }
+    verseToStudy?.let { verse ->
+        PassageStudyDialog(
+            verse = verse,
+            repository = studyRepository,
+            onDismiss = { verseToStudy = null }
+        )
     }
 
     if (showMultiThemePicker) {
@@ -547,6 +556,7 @@ private fun VerseActionMenu(
     prefs: Prefs,
     onDismiss: () -> Unit,
     onTag: () -> Unit,
+    onStudy: () -> Unit,
     onStartSelection: () -> Unit
 ) {
     val context = LocalContext.current
@@ -604,6 +614,11 @@ private fun VerseActionMenu(
                     Text("Select multiple…")
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                TextButton(onClick = { onStudy() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save to Library / Study…")
+                }
                 TextButton(onClick = { onTag() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
