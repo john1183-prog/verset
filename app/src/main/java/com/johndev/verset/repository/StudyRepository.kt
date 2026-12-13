@@ -92,7 +92,7 @@ class StudyRepository(private val db: AppDatabase) {
         endOffset: Int? = null,
         colorHex: String = "#FFF176"
     ): String {
-        validateHighlight(selectedText, startOffset, endOffset, colorHex)
+        validateHighlight(selectedText, startOffset, endOffset, colorHex, target.textSnapshot)
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
         db.withTransaction {
@@ -114,9 +114,10 @@ class StudyRepository(private val db: AppDatabase) {
         endOffset: Int?,
         colorHex: String
     ) {
-        validateHighlight(selectedText, startOffset, endOffset, colorHex)
         db.withTransaction {
             val current = db.highlightDao().byId(highlightId) ?: return@withTransaction
+            val target = db.studyTargetDao().byId(current.targetId)
+            validateHighlight(selectedText, startOffset, endOffset, colorHex, target?.textSnapshot)
             db.highlightDao().update(
                 current.copy(
                     selectedText = selectedText,
@@ -254,7 +255,8 @@ class StudyRepository(private val db: AppDatabase) {
         selectedText: String,
         startOffset: Int?,
         endOffset: Int?,
-        colorHex: String
+        colorHex: String,
+        textSnapshot: String?
     ) {
         require(selectedText.isNotBlank()) { "Highlighted text cannot be empty." }
         require((startOffset == null) == (endOffset == null)) {
@@ -262,6 +264,12 @@ class StudyRepository(private val db: AppDatabase) {
         }
         if (startOffset != null && endOffset != null) {
             require(startOffset >= 0 && endOffset > startOffset) { "Highlight offsets are invalid." }
+            if (textSnapshot != null) {
+                require(endOffset <= textSnapshot.length) { "Highlight offsets exceed the saved text." }
+                require(textSnapshot.substring(startOffset, endOffset) == selectedText) {
+                    "Selected text does not match the saved text at the supplied offsets."
+                }
+            }
         }
         require(colorHex.matches(Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"))) {
             "Highlight color must be a hex color."

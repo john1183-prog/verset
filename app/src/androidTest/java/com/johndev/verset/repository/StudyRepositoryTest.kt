@@ -126,6 +126,16 @@ class StudyRepositoryTest {
             }.isFailure
             assertTrue(invalidColorRejected)
 
+            val outOfBoundsRejected = runCatching {
+                repository.addHighlight(target, "Sample", 0, 99)
+            }.isFailure
+            assertTrue(outOfBoundsRejected)
+
+            val mismatchedSelectionRejected = runCatching {
+                repository.addHighlight(target, "Other", 0, 6)
+            }.isFailure
+            assertTrue(mismatchedSelectionRejected)
+
             assertFalse(repository.notesFlow().first().isNotEmpty())
             assertFalse(repository.highlightsFlow().first().isNotEmpty())
         } finally {
