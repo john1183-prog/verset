@@ -30,6 +30,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun studyTargetDao(): StudyTargetDao
     abstract fun studyNoteDao(): StudyNoteDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun highlightDao(): HighlightDao
+    abstract fun studyCollectionDao(): StudyCollectionDao
+    abstract fun personalRelationshipDao(): PersonalRelationshipDao
     abstract fun tagAssignmentDao(): TagAssignmentDao
     abstract fun entryDao(): VerseTagEntryDao
     abstract fun historyDao(): ReadingHistoryDao

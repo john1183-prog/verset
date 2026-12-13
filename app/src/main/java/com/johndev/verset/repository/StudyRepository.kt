@@ -1,0 +1,276 @@
+package com.johndev.verset.repository
+
+import androidx.room.withTransaction
+import com.johndev.verset.data.*
+import kotlinx.coroutines.flow.Flow
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Application boundary for personal study records.
+ *
+ * Study targets retain their own reference and text snapshots. Notes,
+ * bookmarks, highlights, collections and personal links therefore do not
+ * depend on the continued installation of a Bible resource.
+ */
+data class StudyTargetInput(
+    val targetKey: String,
+    val targetType: String,
+    val referenceSnapshot: String,
+    val textSnapshot: String? = null,
+    val editionId: String? = null,
+    val referenceSchemeId: String? = null,
+    val bookKey: String? = null,
+    val bookIndexSnapshot: Int? = null,
+    val bookNameSnapshot: String? = null,
+    val chapterLabel: String? = null,
+    val startVerseLabel: String? = null
+)
+
+class StudyRepository(private val db: AppDatabase) {
+    fun notesFlow(): Flow<List<StudyNoteView>> = db.studyNoteDao().allViewsFlow()
+    fun bookmarksFlow(): Flow<List<BookmarkView>> = db.bookmarkDao().allFlow()
+    fun highlightsFlow(): Flow<List<HighlightView>> = db.highlightDao().allFlow()
+    fun collectionsFlow(): Flow<List<CollectionView>> = db.studyCollectionDao().allFlow()
+    fun collectionItemsFlow(collectionId: String): Flow<List<CollectionItemView>> =
+        db.studyCollectionDao().itemsFlow(collectionId)
+    fun personalRelationshipsFlow(): Flow<List<PersonalRelationshipView>> =
+        db.personalRelationshipDao().allFlow()
+
+    suspend fun createNote(target: StudyTargetInput, title: String = "", body: String): String {
+        require(title.isNotBlank() || body.isNotBlank()) { "A note needs a title or body." }
+        val now = System.currentTimeMillis()
+        val noteId = UUID.randomUUID().toString()
+        db.withTransaction {
+            val targetId = ensureTarget(target, now)
+            db.studyNoteDao().insert(StudyNoteEntity(noteId, title.trim(), body, now, now))
+            db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+        }
+        return noteId
+    }
+
+    suspend fun updateNote(noteId: String, title: String, body: String) {
+        require(title.isNotBlank() || body.isNotBlank()) { "A note needs a title or body." }
+        db.withTransaction {
+            val current = db.studyNoteDao().byId(noteId) ?: return@withTransaction
+            db.studyNoteDao().update(
+                current.copy(title = title.trim(), body = body, updatedAt = System.currentTimeMillis())
+            )
+        }
+    }
+
+    suspend fun deleteNote(noteId: String) {
+        db.studyNoteDao().deleteById(noteId)
+    }
+
+    suspend fun addBookmark(target: StudyTargetInput, label: String? = null): String {
+        val now = System.currentTimeMillis()
+        return db.withTransaction {
+            val targetId = ensureTarget(target, now)
+            val existing = db.bookmarkDao().byTarget(targetId)
+            if (existing != null) return@withTransaction existing.bookmarkId
+            val id = UUID.randomUUID().toString()
+            db.bookmarkDao().insert(
+                BookmarkEntity(id, targetId, label?.trim()?.takeIf { it.isNotEmpty() }, now)
+            )
+            db.bookmarkDao().byTarget(targetId)?.bookmarkId
+                ?: error("Bookmark could not be persisted")
+        }
+    }
+
+    suspend fun removeBookmark(targetKey: String) {
+        db.withTransaction {
+            val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
+            db.bookmarkDao().deleteForTarget(target.id)
+        }
+    }
+
+    suspend fun addHighlight(
+        target: StudyTargetInput,
+        selectedText: String,
+        startOffset: Int? = null,
+        endOffset: Int? = null,
+        colorHex: String = "#FFF176"
+    ): String {
+        validateHighlight(selectedText, startOffset, endOffset, colorHex)
+        val now = System.currentTimeMillis()
+        val id = UUID.randomUUID().toString()
+        db.withTransaction {
+            val targetId = ensureTarget(target, now)
+            db.highlightDao().insert(
+                HighlightEntity(
+                    id, targetId, selectedText, startOffset, endOffset,
+                    colorHex.uppercase(Locale.ROOT), now, now
+                )
+            )
+        }
+        return id
+    }
+
+    suspend fun updateHighlight(
+        highlightId: String,
+        selectedText: String,
+        startOffset: Int?,
+        endOffset: Int?,
+        colorHex: String
+    ) {
+        validateHighlight(selectedText, startOffset, endOffset, colorHex)
+        db.withTransaction {
+            val current = db.highlightDao().byId(highlightId) ?: return@withTransaction
+            db.highlightDao().update(
+                current.copy(
+                    selectedText = selectedText,
+                    startOffset = startOffset,
+                    endOffset = endOffset,
+                    colorHex = colorHex.uppercase(Locale.ROOT),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun removeHighlight(highlightId: String) {
+        db.highlightDao().deleteById(highlightId)
+    }
+
+    suspend fun createCollection(name: String, description: String? = null): String {
+        val normalized = normalizeName(name)
+        val now = System.currentTimeMillis()
+        return db.withTransaction {
+            db.studyCollectionDao().byName(normalized)?.let { return@withTransaction it.collectionId }
+            val id = UUID.randomUUID().toString()
+            db.studyCollectionDao().insert(
+                StudyCollectionEntity(
+                    id, normalized, description?.trim()?.takeIf { it.isNotEmpty() }, now, now
+                )
+            )
+            db.studyCollectionDao().byId(id)?.collectionId
+                ?: error("Collection could not be persisted")
+        }
+    }
+
+    suspend fun renameCollection(collectionId: String, name: String, description: String?) {
+        val normalized = normalizeName(name)
+        db.withTransaction {
+            val current = db.studyCollectionDao().byId(collectionId) ?: return@withTransaction
+            db.studyCollectionDao().update(
+                current.copy(
+                    name = normalized,
+                    description = description?.trim()?.takeIf { it.isNotEmpty() },
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun deleteCollection(collectionId: String) {
+        db.studyCollectionDao().deleteById(collectionId)
+    }
+
+    suspend fun addToCollection(collectionId: String, target: StudyTargetInput) {
+        db.withTransaction {
+            check(db.studyCollectionDao().byId(collectionId) != null) {
+                "Collection does not exist."
+            }
+            val targetId = ensureTarget(target, System.currentTimeMillis())
+            db.studyCollectionDao().addItem(
+                CollectionItemEntity(
+                    collectionId,
+                    targetId,
+                    db.studyCollectionDao().nextPosition(collectionId),
+                    System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun removeFromCollection(collectionId: String, targetKey: String) {
+        db.withTransaction {
+            val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
+            db.studyCollectionDao().removeItem(collectionId, target.id)
+        }
+    }
+
+    suspend fun relate(
+        source: StudyTargetInput,
+        target: StudyTargetInput,
+        relationshipType: String,
+        note: String? = null
+    ): String {
+        val type = relationshipType.trim().lowercase(Locale.ROOT)
+        require(type.isNotBlank()) { "Relationship type cannot be empty." }
+        require(source.targetKey != target.targetKey) { "A target cannot be related to itself." }
+        val now = System.currentTimeMillis()
+        return db.withTransaction {
+            val sourceId = ensureTarget(source, now)
+            val targetId = ensureTarget(target, now)
+            db.personalRelationshipDao().find(sourceId, targetId, type)?.let {
+                return@withTransaction it.relationshipId
+            }
+            val id = UUID.randomUUID().toString()
+            db.personalRelationshipDao().insert(
+                PersonalRelationshipEntity(
+                    id, sourceId, targetId, type,
+                    note?.trim()?.takeIf { it.isNotEmpty() }, now, now
+                )
+            )
+            db.personalRelationshipDao().find(sourceId, targetId, type)?.relationshipId
+                ?: error("Personal relationship could not be persisted")
+        }
+    }
+
+    suspend fun removeRelationship(relationshipId: String) {
+        db.personalRelationshipDao().deleteById(relationshipId)
+    }
+
+    private suspend fun ensureTarget(input: StudyTargetInput, now: Long): Long {
+        require(input.targetKey.isNotBlank()) { "Target key cannot be empty." }
+        require(input.targetType.isNotBlank()) { "Target type cannot be empty." }
+        require(input.referenceSnapshot.isNotBlank()) { "Target reference cannot be empty." }
+        db.studyTargetDao().byKey(input.targetKey)?.let { return it.id }
+
+        val inserted = db.studyTargetDao().insert(
+            StudyTargetEntity(
+                targetKey = input.targetKey,
+                targetType = input.targetType,
+                referenceSnapshot = input.referenceSnapshot,
+                textSnapshot = input.textSnapshot,
+                editionId = input.editionId,
+                referenceSchemeId = input.referenceSchemeId,
+                bookKey = input.bookKey,
+                bookIndexSnapshot = input.bookIndexSnapshot,
+                bookNameSnapshot = input.bookNameSnapshot,
+                chapterLabel = input.chapterLabel,
+                startVerseLabel = input.startVerseLabel,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        return if (inserted > 0) inserted else db.studyTargetDao().byKey(input.targetKey)?.id
+            ?: error("Study target could not be persisted")
+    }
+
+    private fun validateHighlight(
+        selectedText: String,
+        startOffset: Int?,
+        endOffset: Int?,
+        colorHex: String
+    ) {
+        require(selectedText.isNotBlank()) { "Highlighted text cannot be empty." }
+        require((startOffset == null) == (endOffset == null)) {
+            "Both selection offsets must be supplied together."
+        }
+        if (startOffset != null && endOffset != null) {
+            require(startOffset >= 0 && endOffset > startOffset) { "Highlight offsets are invalid." }
+        }
+        require(colorHex.matches(Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"))) {
+            "Highlight color must be a hex color."
+        }
+    }
+
+    private fun normalizeName(name: String): String {
+        val normalized = name.trim().replace(Regex("\\s+"), " ")
+        require(normalized.isNotBlank()) { "Collection name cannot be empty." }
+        return normalized
+    }
+}

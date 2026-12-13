@@ -190,10 +190,30 @@ interface StudyTargetDao {
 interface StudyNoteDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(note: StudyNoteEntity)
+
     @Update
     suspend fun update(note: StudyNoteEntity)
+
+    @Query("SELECT * FROM study_notes WHERE noteId = :noteId LIMIT 1")
+    suspend fun byId(noteId: String): StudyNoteEntity?
+
+    @Query("DELETE FROM study_notes WHERE noteId = :noteId")
+    suspend fun deleteById(noteId: String)
+
+    @Query("""
+        SELECT sn.noteId, sn.title, sn.body, sn.createdAt, sn.updatedAt,
+               st.id AS targetId, st.targetKey, st.targetType,
+               st.referenceSnapshot, st.textSnapshot
+        FROM study_notes sn
+        INNER JOIN note_targets nt ON nt.noteId = sn.noteId
+        INNER JOIN study_targets st ON st.id = nt.targetId
+        ORDER BY sn.updatedAt DESC
+    """)
+    fun allViewsFlow(): Flow<List<StudyNoteView>>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun linkTarget(link: NoteTargetEntity)
+
     @Query("""
         SELECT sn.* FROM study_notes sn INNER JOIN note_targets nt ON nt.noteId = sn.noteId
         WHERE nt.targetId = :targetId ORDER BY sn.updatedAt DESC LIMIT 1
@@ -293,6 +313,190 @@ interface ReadingHistoryDao {
     fun recentFlow(limit: Int = 30): Flow<List<ReadingHistoryEntry>>
     @Query("DELETE FROM reading_events")
     suspend fun clearAll()
+}
+
+
+data class StudyNoteView(
+    val noteId: String,
+    val title: String,
+    val body: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val targetId: Long,
+    val targetKey: String,
+    val targetType: String,
+    val referenceSnapshot: String,
+    val textSnapshot: String?
+)
+
+data class BookmarkView(
+    val bookmarkId: String,
+    val targetId: Long,
+    val targetKey: String,
+    val targetType: String,
+    val referenceSnapshot: String,
+    val textSnapshot: String?,
+    val label: String?,
+    val createdAt: Long
+)
+
+data class HighlightView(
+    val highlightId: String,
+    val targetId: Long,
+    val targetKey: String,
+    val referenceSnapshot: String,
+    val selectedText: String,
+    val startOffset: Int?,
+    val endOffset: Int?,
+    val colorHex: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+data class CollectionView(
+    val collectionId: String,
+    val name: String,
+    val description: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val itemCount: Int
+)
+
+data class CollectionItemView(
+    val collectionId: String,
+    val targetId: Long,
+    val targetKey: String,
+    val targetType: String,
+    val referenceSnapshot: String,
+    val textSnapshot: String?,
+    val position: Int,
+    val addedAt: Long
+)
+
+data class PersonalRelationshipView(
+    val relationshipId: String,
+    val sourceTargetId: Long,
+    val sourceReference: String,
+    val targetTargetId: Long,
+    val targetReference: String,
+    val relationshipType: String,
+    val note: String?,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Dao
+interface BookmarkDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(bookmark: BookmarkEntity): Long
+
+    @Query("""
+        SELECT b.bookmarkId, b.targetId, st.targetKey, st.targetType,
+               st.referenceSnapshot, st.textSnapshot, b.label, b.createdAt
+        FROM bookmarks b INNER JOIN study_targets st ON st.id = b.targetId
+        ORDER BY b.createdAt DESC
+    """)
+    fun allFlow(): Flow<List<BookmarkView>>
+
+    @Query("SELECT * FROM bookmarks WHERE targetId = :targetId LIMIT 1")
+    suspend fun byTarget(targetId: Long): BookmarkEntity?
+
+    @Query("DELETE FROM bookmarks WHERE targetId = :targetId")
+    suspend fun deleteForTarget(targetId: Long)
+}
+
+@Dao
+interface HighlightDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(highlight: HighlightEntity)
+
+    @Update
+    suspend fun update(highlight: HighlightEntity)
+
+    @Query("""
+        SELECT h.highlightId, h.targetId, st.targetKey, st.referenceSnapshot,
+               h.selectedText, h.startOffset, h.endOffset, h.colorHex, h.createdAt, h.updatedAt
+        FROM highlights h INNER JOIN study_targets st ON st.id = h.targetId
+        ORDER BY h.createdAt DESC
+    """)
+    fun allFlow(): Flow<List<HighlightView>>
+
+    @Query("SELECT * FROM highlights WHERE highlightId = :highlightId LIMIT 1")
+    suspend fun byId(highlightId: String): HighlightEntity?
+
+    @Query("DELETE FROM highlights WHERE highlightId = :highlightId")
+    suspend fun deleteById(highlightId: String)
+}
+
+@Dao
+interface StudyCollectionDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(collection: StudyCollectionEntity)
+
+    @Update
+    suspend fun update(collection: StudyCollectionEntity)
+
+    @Query("""
+        SELECT c.collectionId, c.name, c.description, c.createdAt, c.updatedAt,
+               (SELECT COUNT(*) FROM collection_items ci WHERE ci.collectionId = c.collectionId) AS itemCount
+        FROM study_collections c ORDER BY c.name COLLATE NOCASE
+    """)
+    fun allFlow(): Flow<List<CollectionView>>
+
+    @Query("SELECT * FROM study_collections WHERE collectionId = :collectionId LIMIT 1")
+    suspend fun byId(collectionId: String): StudyCollectionEntity?
+
+    @Query("SELECT * FROM study_collections WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun byName(name: String): StudyCollectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addItem(item: CollectionItemEntity): Long
+
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM collection_items WHERE collectionId = :collectionId")
+    suspend fun nextPosition(collectionId: String): Int
+
+    @Query("""
+        SELECT ci.collectionId, ci.targetId, st.targetKey, st.targetType,
+               st.referenceSnapshot, st.textSnapshot, ci.position, ci.addedAt
+        FROM collection_items ci INNER JOIN study_targets st ON st.id = ci.targetId
+        WHERE ci.collectionId = :collectionId ORDER BY ci.position ASC
+    """)
+    fun itemsFlow(collectionId: String): Flow<List<CollectionItemView>>
+
+    @Query("DELETE FROM collection_items WHERE collectionId = :collectionId AND targetId = :targetId")
+    suspend fun removeItem(collectionId: String, targetId: Long)
+
+    @Query("DELETE FROM study_collections WHERE collectionId = :collectionId")
+    suspend fun deleteById(collectionId: String)
+}
+
+@Dao
+interface PersonalRelationshipDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(relationship: PersonalRelationshipEntity): Long
+
+    @Query("""
+        SELECT r.relationshipId, r.sourceTargetId, source.referenceSnapshot AS sourceReference,
+               r.targetTargetId, target.referenceSnapshot AS targetReference,
+               r.relationshipType, r.note, r.createdAt, r.updatedAt
+        FROM personal_relationships r
+        INNER JOIN study_targets source ON source.id = r.sourceTargetId
+        INNER JOIN study_targets target ON target.id = r.targetTargetId
+        ORDER BY r.updatedAt DESC
+    """)
+    fun allFlow(): Flow<List<PersonalRelationshipView>>
+
+    @Query("""
+        SELECT * FROM personal_relationships
+        WHERE sourceTargetId = :sourceTargetId
+          AND targetTargetId = :targetTargetId
+          AND relationshipType = :relationshipType
+        LIMIT 1
+    """)
+    suspend fun find(sourceTargetId: Long, targetTargetId: Long, relationshipType: String): PersonalRelationshipEntity?
+
+    @Query("DELETE FROM personal_relationships WHERE relationshipId = :relationshipId")
+    suspend fun deleteById(relationshipId: String)
 }
 
 object BibleResourceIds {
