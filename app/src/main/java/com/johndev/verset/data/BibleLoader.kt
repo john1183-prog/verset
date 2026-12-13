@@ -2,6 +2,7 @@ package com.johndev.verset.data
 
 import android.content.Context
 import android.util.JsonReader
+import android.util.JsonToken
 import android.util.Log
 import androidx.room.withTransaction
 import org.json.JSONArray
@@ -18,6 +19,7 @@ object BibleLoader {
     private const val SCHEME_ID = BibleResourceIds.KJV_REFERENCE_SCHEME
     private const val CANON_ID = BibleResourceIds.KJV_CANON_PROFILE
     private const val BATCH_SIZE = 300
+    private val WORD_REGEX = Regex("[\\p{L}\\p{N}]+")
 
     private val bookKeys = listOf(
         "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI",
@@ -150,7 +152,7 @@ object BibleLoader {
                     // Maintain a bounded, indexed vocabulary for typo suggestions.
                     // Only the current batch is materialized, never the full corpus.
                     val terms = records.asSequence()
-                        .flatMap { row -> Regex("[\\p{L}\\p{N}]+").findAll(row.text) }
+                        .flatMap { row -> WORD_REGEX.findAll(row.text) }
                         .map { it.value.lowercase(Locale.ROOT) }
                         .filter { it.length >= 2 }
                         .distinct()
@@ -207,6 +209,9 @@ object BibleLoader {
                         if (records.size >= BATCH_SIZE) flushBatch()
                     }
                     reader.endArray()
+                    check(reader.peek() == JsonToken.END_DOCUMENT) {
+                        "Unexpected trailing content in bundled KJV JSON"
+                    }
                 }
                 flushBatch()
 

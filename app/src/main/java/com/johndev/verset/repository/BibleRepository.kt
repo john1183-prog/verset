@@ -152,11 +152,19 @@ class BibleRepository(private val db: AppDatabase) {
     }
 
     /** Two-row bounded Levenshtein. Memory is O(min(a.length, b.length)). */
-    private fun levenshteinDistance(a: String, b: String, cutoff: Int): Int {
+    /** Two-row bounded Levenshtein. Memory is O(min(a.length, b.length)). */
+    private fun levenshteinDistance(inputA: String, inputB: String, cutoff: Int): Int {
+        var a = inputA
+        var b = inputB
+        if (a.length < b.length) {
+            val swap = a
+            a = b
+            b = swap
+        }
         if (kotlin.math.abs(a.length - b.length) > cutoff) return cutoff + 1
+
         var previous = IntArray(b.length + 1) { it }
         var current = IntArray(b.length + 1)
-
         for (i in 1..a.length) {
             current[0] = i
             var rowMinimum = current[0]
