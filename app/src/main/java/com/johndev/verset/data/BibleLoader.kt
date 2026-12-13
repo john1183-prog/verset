@@ -45,19 +45,17 @@ object BibleLoader {
             val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
 
             val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
-            if (activeRelease?.releaseId == releaseId) return
+            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(releaseId)) return
+            if (activeRelease?.releaseId == releaseId) {
+                // A matching hash does not excuse damaged local rows. Remove the
+                // incomplete release so the transaction below can rebuild it.
+                db.withTransaction { db.resourceDao().deleteRelease(releaseId) }
+            }
 
-            // Reuse an already verified inactive release when the bundled bytes match.
+            // Reuse an already verified release only after checking its complete corpus.
             val existingRelease = db.resourceDao().releaseById(releaseId)
             if (existingRelease != null) {
-                val existingCount = db.resourceDao().textUnitCount(releaseId)
-                if (
-                    existingRelease.isVerified &&
-                    existingCount == EXPECTED_KJV_VERSES &&
-                    db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
-                    db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
-                    db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
-                ) {
+                if (existingRelease.isVerified && isReleaseContentComplete(releaseId)) {
                     db.withTransaction {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
@@ -285,6 +283,15 @@ object BibleLoader {
         } finally {
             BibleLoadState.setLoading(false)
         }
+    }
+
+    private suspend fun isReleaseContentComplete(releaseId: String): Boolean {
+        val release = db.resourceDao().releaseById(releaseId) ?: return false
+        return release.isVerified &&
+            db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
+            db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
+            db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
+            db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
     }
 
     private fun sha256Text(value: String): String =

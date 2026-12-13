@@ -176,7 +176,8 @@ interface VerseDao {
             FROM passage_anchors
             WHERE editionId = :editionId
             GROUP BY bookKey, chapterLabel
-            HAVING firstVerse != 1 OR lastVerse != verseRows
+            HAVING MIN(CAST(startVerseLabel AS INTEGER)) != 1
+                OR MAX(CAST(startVerseLabel AS INTEGER)) != COUNT(*)
         )
     """)
     suspend fun malformedChapterCount(editionId: String): Int
@@ -194,9 +195,9 @@ interface VerseDao {
              AND pa.editionId = :editionId
             WHERE cpb.profileId = :canonProfileId
             GROUP BY b.bookKey, b.chapterCount
-            HAVING COALESCE(firstChapter, 0) != 1
-                OR COALESCE(lastChapter, 0) != b.chapterCount
-                OR actualChapters != b.chapterCount
+            HAVING COALESCE(MIN(CAST(pa.chapterLabel AS INTEGER)), 0) != 1
+                OR COALESCE(MAX(CAST(pa.chapterLabel AS INTEGER)), 0) != b.chapterCount
+                OR COUNT(DISTINCT pa.chapterLabel) != b.chapterCount
         )
     """)
     suspend fun malformedBookChapterCount(editionId: String, canonProfileId: String): Int
