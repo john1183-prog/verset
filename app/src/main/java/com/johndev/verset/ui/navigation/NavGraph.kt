@@ -130,7 +130,7 @@ fun VersetNavGraph(
             }
         },
         bottomBar = {
-            if (currentRoute in tabs.map { it.route }) {
+            if (tabs.any { it.route == currentRoute }) {
                 NavigationBar {
                     tabs.forEach { tab ->
                         NavigationBarItem(
