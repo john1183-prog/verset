@@ -90,6 +90,33 @@ class BibleBootstrapTest {
         assertTrue("A one-letter typo should produce a corrected result", typoResult.totalCount > 0)
         assertTrue(typoResult.correctedWords.containsKey("begotton"))
 
+        val repository = com.johndev.verset.repository.BibleRepository(database)
+
+        val phraseResult = repository.searchVerses("\"For God so loved the world\"")
+        assertTrue("Quoted searches should match a contiguous phrase", phraseResult.totalCount >= 1)
+        assertTrue(
+            "The phrase search should include John 3:16",
+            phraseResult.verses.any { it.bookIndex == 42 && it.chapter == 3 && it.verse == 16 }
+        )
+
+        val punctuationResult = repository.searchVerses("God, world")
+        assertTrue("Punctuation should not break token matching", punctuationResult.totalCount > 0)
+
+        val scopedResult = repository.searchVerses("God world", bookIndex = 42)
+        assertTrue("Book-scoped search should find matches in John", scopedResult.totalCount > 0)
+        assertTrue("Book-scoped results must not leak other books", scopedResult.verses.all { it.bookIndex == 42 })
+
+        val firstPage = repository.searchVerses("God", limit = 1, offset = 0)
+        val secondPage = repository.searchVerses("God", limit = 1, offset = 1)
+        assertEquals("Search pagination should retain the full match count", firstPage.totalCount, secondPage.totalCount)
+        assertEquals(1, firstPage.verses.size)
+        assertEquals(1, secondPage.verses.size)
+        assertTrue("Adjacent search pages must not repeat the same verse", firstPage.verses.single().id != secondPage.verses.single().id)
+
+        val changedInitialTypo = repository.searchVerses("xegotten")
+        assertTrue("Typo correction should consider words with a different first letter", changedInitialTypo.totalCount > 0)
+        assertTrue(changedInitialTypo.correctedWords.containsKey("xegotten"))
+
         val countBeforeSecondBootstrap = verseCount
         BibleLoader.loadIfNeeded(app, database)
         val countAfterSecondBootstrap = database.verseDao().countForRelease(activeRelease.releaseId)
