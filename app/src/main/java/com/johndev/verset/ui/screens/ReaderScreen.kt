@@ -59,6 +59,7 @@ fun ReaderScreen(
     repository: BibleRepository,
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
+    jumpVerse: Int? = null,
     onJumpConsumed: () -> Unit = {}
 ) {
     val books by repository.booksFlow().collectAsState(initial = emptyList())
@@ -134,12 +135,14 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(jumpTarget) {
+    var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(jumpTarget, jumpVerse) {
         jumpTarget?.let { (b, c) ->
             bookIndex = b
             chapter = c
             prefs.lastBookIndex = b
             prefs.lastChapter = c
+            pendingVerseToScroll = jumpVerse
             onJumpConsumed()
         }
     }
@@ -180,6 +183,12 @@ fun ReaderScreen(
 
     // Scroll-to + temporary highlight when arriving via search/reference jump
     var scrollToVerse by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pendingVerseToScroll) {
+        pendingVerseToScroll?.let { target ->
+            scrollToVerse = target
+            pendingVerseToScroll = null
+        }
+    }
     var highlightedVerseId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
     LaunchedEffect(scrollToVerse, verses) {
