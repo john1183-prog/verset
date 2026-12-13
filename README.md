@@ -97,3 +97,5 @@ The project licence has not yet been specified.
 Reader-side tag assignments resolve through stable passage target keys rather than the temporary numeric verse UI key. The Library exposes collection contents and removal, and My Study exposes session passage lists and note editing. These additions remain subject to CI and physical-device verification.
 
 The reader's passage study actions also support bookmarking, adding a passage to an existing collection or open study session, and starting a session from the selected passage. Completed sessions are excluded from the add-to-session choices.
+
+Legacy reader/list projections compute their temporary numeric verse key from saved reference snapshots when no old key exists. Persistent tags and personal study records continue to be keyed by stable passage identity.
