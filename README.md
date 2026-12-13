@@ -1,109 +1,92 @@
 # Verset
 
-A lightweight, offline-first KJV Bible app for Android with a built-in system for tagging verses by theme and attaching personal notes.
+Verset is an offline-first Android Bible reading and personal study app. The current implementation uses Kotlin, Jetpack Compose, Room and SQLite.
 
-## Why
+The active database redesign is being developed on the isolated branch `redesign/database-v2`. It is not merged into `main`.
 
-Most Bible apps are large, ad-heavy, or don't let you organize verses the way you actually think about them. Verset does one thing well: read the King James Bible offline, and build a personal library of verses classified however you want — "Promise," "Comfort," "Warning," anything — each with a note on why it matters to you.
+## Current app capabilities
 
-## Features
+- Read the bundled KJV offline.
+- Navigate by book, chapter and verse, including direct reference lookup.
+- Search Scripture with SQLite FTS4, multi-term matching and quoted-phrase search.
+- Receive bounded typo suggestions from an indexed local vocabulary.
+- Classify passages with personal tags and attach notes.
+- Review reading history.
+- Share verses as image cards and export saved material as PDFs.
+- Use the home-screen verse widget.
+- Adjust reading typography and light/dark/system theme.
 
-- **Full offline KJV** — all 31,102 verses bundled with the app; no internet connection needed to read
-- **Tag and classify verses** — create your own categories on the fly (a verse can carry multiple tags, each with its own note)
-- **Verse of the Day** on the home screen, pulled from your own saved verses rather than a generic feed
-- **Chapter navigation** — previous/next chapter buttons that flow naturally across book boundaries, plus full-text search with matched-word highlighting and reference lookup ("John 3:16" jumps straight there)
-- **Reading history** — "Recently Read" on Home, one entry per book showing your last-viewed chapter, clearable anytime
-- **Export** a tagged verse as a shareable image card (four style themes, editable text, auto-fitting font size), export a whole tag's verses and notes as a PDF, or export everything you've saved across all tags as one combined PDF
-- **Browse by tag or see everything at once** — toggle between tag-first browsing and a flat "All Verses" view across every tag
-- **Optional cloud sync** — sign in with Google to back up tags/notes and use them on a second device via Firestore; everything works fully offline without signing in
-- **Customizable reading experience** — adjustable font size, light/dark theme, custom tag colors
+The reader remains usable without an account or network connection. The database redesign does not introduce AI-generated Scripture links or interpretations.
 
-## Tech stack
+## Database v2
 
-- Kotlin + Jetpack Compose (Material 3)
-- Room for local storage
-- Firebase Authentication (Google Sign-In) + Cloud Firestore for sync
-- Built and verified via GitHub Actions CI on every push
+The redesign replaces the old Room v3 model with a clean-start database named `verset-v2.db`, using Room schema version 1.
 
-## Getting started
+The new model separates two domains:
 
-### Prerequisites
+1. Immutable, versioned Bible/resource content, passage identity, search indexes, provenance and resource-authored relationships.
+2. Mutable personal study records such as notes, tags, bookmarks, highlights, collections, reading positions and sessions.
 
-- Android Studio or the Gradle CLI, JDK 17
-- A Firebase project — only required for sign-in/sync; the app is fully usable offline without one
+Passage identity is scoped by edition and reference scheme. The old numeric KJV verse ID is retained only as a temporary reader/UI key; it is not a universal Scripture identifier.
 
-### Build
+The KJV installer streams the bundled verse JSON in batches, validates the complete input and checksum, and activates a release only after the transaction succeeds. FTS search and the typo dictionary are stored locally. Resource-owned data is designed to be removable without cascading into personal study records.
+
+The v2 schema includes future-facing tables for provenance-backed relationships, alignments, bookmarks, highlights, collections and study sessions. Not all of those modules have repository APIs or screens yet. The presence of a table is not evidence that a user-facing feature is complete.
+
+### Clean-start behaviour
+
+The v2 database does not import personal rows from the old v3 database. This is an intentional product decision for this redesign. The old database filename is not reused, and Room destructive-migration fallback is not enabled.
+
+Do not treat this experimental branch as a release build. It still needs latest-revision CI, broader regression checks and physical-device testing.
+
+### Sync and backup
+
+The old Firestore sync protocol is disabled. It serialized local Room entities, relied on local numeric IDs and did not provide a safe deletion-tombstone contract. Cloud sync must not be re-enabled until a versioned DTO protocol, stable cross-device IDs, conflict rules and deletion handling are implemented and tested.
+
+There is currently no new in-app full-database backup/restore workflow. Android device backup behaviour depends on the OS and device configuration; it is not a substitute for a tested Verset export/restore format.
+
+## Build and test
+
+Requirements: JDK 17 and an Android SDK with API 35.
+
+Build the debug APK:
 
 ```bash
-git clone https://github.com/john1183-prog/verset.git
-cd verset
 gradle assembleDebug
 ```
 
-### Enable cloud sync (optional)
+Run the Android instrumented tests on a connected device or emulator:
 
-1. Create a project at the [Firebase console](https://console.firebase.google.com)
-2. Add an Android app with package name `com.johndev.verset`
-3. Download `google-services.json` and place it in `app/`, replacing the placeholder
-4. Enable **Authentication → Sign-in method → Google**, and enable **Firestore Database**
-5. Copy the **Web client ID** (Authentication → Sign-in method → Google → Web SDK configuration) into `GoogleAuthManager.kt`, replacing `WEB_CLIENT_ID`
-6. Add the Firestore security rules below in the Firebase console
-
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    // Tags: just needs to belong to the signed-in user and have a reasonable name.
-    match /users/{userId}/tags/{tagId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() < 100;
-    }
-    // Entries: belongs to the signed-in user, and has the shape the app expects —
-    // this is the write path a compromised/malicious client would most likely abuse,
-    // since it's what the offline-first sync pushes on every app open.
-    match /users/{userId}/entries/{entryId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource.data.verseId is int
-        && request.resource.data.tagId is int
-        && request.resource.data.verseText is string
-        && request.resource.data.verseText.size() < 1000
-        && request.resource.data.note is string
-        && request.resource.data.note.size() < 2000;
-    }
-  }
-}
+```bash
+gradle connectedDebugAndroidTest
 ```
 
-## Project structure
+GitHub Actions runs both APK assembly and Android emulator database tests on the redesign branch. Passing CI does not replace testing on a budget physical phone.
+
+## KJV dataset provenance
+
+The previous README named [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv) as the source used to prepare the bundled JSON. The exact upstream revision used to create the current asset is not pinned, and the licence of those exact bundled bytes has not been independently verified. The app records that limitation instead of assigning an unverified licence.
+
+No additional translation, lexical alignment or cross-reference dataset is approved for distribution yet. No relationship should be displayed as a source-backed fact until its dataset provenance and licence are established.
+
+## Project layout
 
 ```
 app/src/main/java/com/johndev/verset/
-├── data/         Room entities, DAOs, database, local preferences
-├── repository/   BibleRepository (local data), SyncRepository (Firestore sync)
-├── auth/         Google Sign-In via Credential Manager
-├── export/       Image card and PDF exporters
+├── data/         Room entities, DAOs, database and resource installer
+├── repository/   Local data access and UI projections
+├── export/       Image-card and PDF exports
+├── sync/         Inert legacy worker retained to cancel old scheduled work
 └── ui/
-    ├── screens/      Home, Read, My Verses, Settings
-    ├── navigation/   Bottom-tab nav graph
-    └── theme/        Compose theming
+    ├── screens/
+    ├── navigation/
+    └── theme/
 ```
 
-## Data source
+## Project status
 
-KJV text is bundled from the public-domain KJV distribution at [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv), consolidated at build-prep time into JSON assets — not fetched at runtime.
+The v2 database architecture and initial implementation are under active verification. Current CI evidence is recorded in GitHub Actions for the branch. Startup/import correctness, resource lifecycle, search semantics, existing reader/library regressions, memory use, battery use and performance on low-end Android devices remain release gates.
 
-## Known limitations
+## Licence
 
-- Launcher icon is a placeholder vector; needs real branding art
-- Sync is manual (tap "Sync now" in Settings); no automatic background sync yet
-- Search is substring matching, not fuzzy or ranked
-- Tag rename blocks exact duplicate names but doesn't support merging two existing tags
-- Room schema JSON export is enabled; the `app/schemas/` folder is generated on build and should be committed once it appears, to preserve migration history for future schema changes
-
-## License
-
-Not yet specified.
+The project licence has not yet been specified.

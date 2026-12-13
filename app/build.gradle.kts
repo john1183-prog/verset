@@ -2,7 +2,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
 }
 
 ksp {
@@ -17,9 +16,7 @@ android {
         getByName("debug") {
             // Committed keystore (app/debug.keystore) so every build — including every
             // CI run on a fresh GitHub Actions VM — produces the same SHA-1/SHA-256.
-            // Without this, AGP auto-generates a new random debug key per machine/run,
-            // which breaks Google Sign-In every time since Firebase only trusts
-            // fingerprints you've explicitly registered.
+            // This keeps debug APK signatures stable across CI runs and test devices.
             storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
@@ -51,14 +48,6 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Baked in at build time so every user's installed APK already has it —
-        // no runtime setup screen needed for end users. Sourced from a Gradle
-        // property (set via CI from the FIREBASE_WEB_CLIENT_ID secret, or locally
-        // via -PWEB_CLIENT_ID=... / gradle.properties). Empty string if unset,
-        // which the app treats as "not configured yet" and falls back to the
-        // developer-only manual-entry screen in Settings.
-        val webClientId = (project.findProperty("WEB_CLIENT_ID") as String?) ?: ""
-        buildConfigField("String", "WEB_CLIENT_ID", "\"$webClientId\"")
     }
 
     buildTypes {
@@ -113,22 +102,12 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
-    // Firebase (Auth + Firestore for sync)
-    implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
-    implementation("com.google.firebase:firebase-auth-ktx")
-    implementation("com.google.firebase:firebase-firestore-ktx")
-
-    // Google Sign-In (Credential Manager, modern replacement for old GoogleSignInClient)
-    implementation("androidx.credentials:credentials:1.3.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
-
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // JSON parsing for the bundled KJV asset uses org.json, built into the Android SDK — no extra dependency needed.
 
-    // WorkManager for background auto-sync
+    // WorkManager remains temporarily to cancel scheduled work from older sync builds.
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Glance for home-screen widget

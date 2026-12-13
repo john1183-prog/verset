@@ -5,7 +5,6 @@ import android.util.Log
 import com.johndev.verset.data.AppDatabase
 import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.BibleLoader
-import com.johndev.verset.data.Prefs
 import com.johndev.verset.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +26,7 @@ class VersetApp : Application() {
 
         applicationScope.launch {
             try {
-                BibleLoader.loadIfNeeded(this@VersetApp, db, Prefs(this@VersetApp))
+                BibleLoader.loadIfNeeded(this@VersetApp, db)
             } catch (error: Exception) {
                 BibleLoadState.setError(error.message ?: "Unknown resource installation error")
                 Log.e("VersetApp", "Bible resource initialization failed", error)

@@ -58,7 +58,7 @@ class BibleBootstrapTest {
         assertTrue(typoResult.correctedWords.containsKey("begotton"))
 
         val countBeforeSecondBootstrap = verseCount
-        BibleLoader.loadIfNeeded(app, database, Prefs(app))
+        BibleLoader.loadIfNeeded(app, database)
         val countAfterSecondBootstrap = database.verseDao().countForRelease(activeRelease.releaseId)
         assertEquals("A second bootstrap must not duplicate the active Bible", countBeforeSecondBootstrap, countAfterSecondBootstrap)
     }

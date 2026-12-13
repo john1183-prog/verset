@@ -259,6 +259,7 @@ object BibleLoader {
                 )
             }
         } catch (error: Exception) {
+            BibleLoadState.setError(error.message ?: "Unknown Bible installation error")
             Log.e(TAG, "Bundled KJV installation failed", error)
             throw error
         } finally {

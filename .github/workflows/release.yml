@@ -26,15 +26,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Inject google-services.json
-        run: |
-          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
-            echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
-          else
-            echo "::error::GOOGLE_SERVICES_JSON secret is missing — a release build without it would ship with broken sync."
-            exit 1
-          fi
-
       - name: Decode release keystore
         run: |
           if [ -z "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
@@ -46,7 +37,6 @@ jobs:
       - name: Build release AAB
         run: |
           gradle bundleRelease --stacktrace \
-            -PWEB_CLIENT_ID="${{ secrets.FIREBASE_WEB_CLIENT_ID }}" \
             -PRELEASE_STORE_FILE="${{ runner.temp }}/release.keystore" \
             -PRELEASE_STORE_PASSWORD="${{ secrets.RELEASE_STORE_PASSWORD }}" \
             -PRELEASE_KEY_ALIAS="${{ secrets.RELEASE_KEY_ALIAS }}" \

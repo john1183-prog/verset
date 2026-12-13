@@ -338,8 +338,7 @@ fun ReaderScreen(
                                 try {
                                     com.johndev.verset.data.BibleLoader.loadIfNeeded(
                                         context,
-                                        com.johndev.verset.data.AppDatabase.get(context),
-                                        prefs
+                                        com.johndev.verset.data.AppDatabase.get(context)
                                     )
                                 } catch (error: Exception) {
                                     com.johndev.verset.data.BibleLoadState.setError(
