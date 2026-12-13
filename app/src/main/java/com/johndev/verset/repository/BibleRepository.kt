@@ -1,18 +1,23 @@
 package com.johndev.verset.repository
 
+import androidx.room.withTransaction
 import com.johndev.verset.data.*
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
+import java.util.UUID
 
 data class SearchResult(
     val verses: List<Verse>,
     val totalCount: Int,
-    /** wordTyped -> wordCorrectedTo, only populated if the literal search found nothing */
     val correctedWords: Map<String, String> = emptyMap()
 )
 
+/**
+ * The repository is the boundary between the normalized v2 schema and the
+ * current UI projections. No screen receives Room entities directly.
+ */
 class BibleRepository(private val db: AppDatabase) {
-
-    fun booksFlow(): Flow<List<BookMeta>> = db.bookDao().allBooks()
+    fun booksFlow(): Flow<List<BookMeta>> = db.bookDao().booksForCanon()
     fun chapterFlow(bookIndex: Int, chapter: Int): Flow<List<Verse>> =
         db.verseDao().versesInChapter(bookIndex, chapter)
 
@@ -20,82 +25,7 @@ class BibleRepository(private val db: AppDatabase) {
         db.verseDao().versesInChapterOnce(bookIndex, chapter)
 
     suspend fun getVerse(bookIndex: Int, chapter: Int, verse: Int): Verse? =
-        db.verseDao().byId(verseId(bookIndex, chapter, verse))
-
-    // ── Search ──────────────────────────────────────────────────────────────
-    // Every word in the query must appear somewhere in the verse (multi-word
-    // AND, any order — fixes the old behavior of only matching one exact
-    // phrase). No artificial cap on the count; results themselves are capped
-    // at [limit] for UI performance, with the true total shown separately.
-    // If the literal search finds nothing, falls back to a typo-tolerant
-    // "closest word in the KJV" correction per unmatched word.
-
-    private var vocabularyCache: Set<String>? = null
-
-    private suspend fun vocabulary(): Set<String> {
-        vocabularyCache?.let { return it }
-        val wordRegex = Regex("[A-Za-z']+")
-        val words = HashSet<String>()
-        for (text in db.verseDao().allVerseTexts()) {
-            wordRegex.findAll(text).forEach { words.add(it.value.lowercase()) }
-        }
-        vocabularyCache = words
-        return words
-    }
-
-    private fun levenshtein(a: String, b: String): Int {
-        val dp = Array(a.length + 1) { IntArray(b.length + 1) }
-        for (i in 0..a.length) dp[i][0] = i
-        for (j in 0..b.length) dp[0][j] = j
-        for (i in 1..a.length) {
-            for (j in 1..b.length) {
-                dp[i][j] = if (a[i - 1] == b[j - 1]) dp[i - 1][j - 1]
-                else 1 + minOf(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
-            }
-        }
-        return dp[a.length][b.length]
-    }
-
-    private suspend fun closestWord(word: String): String? {
-        if (word.length < 3) return null
-        val vocab = vocabulary()
-        if (word in vocab) return null
-        val maxDist = if (word.length <= 4) 1 else 2
-        var best: String? = null
-        var bestDist = Int.MAX_VALUE
-        for (candidate in vocab) {
-            if (kotlin.math.abs(candidate.length - word.length) > maxDist) continue
-            val d = levenshtein(word, candidate)
-            if (d < bestDist) { bestDist = d; best = candidate }
-            if (bestDist == 0) break
-        }
-        return if (bestDist in 1..maxDist) best else null
-    }
-
-    suspend fun searchVerses(query: String, bookIndex: Int? = null, limit: Int = 2000): SearchResult {
-        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.isEmpty()) return SearchResult(emptyList(), 0)
-
-        var searchWords = words
-        var total = db.verseDao().countRaw(SearchQueryBuilder.build(searchWords, bookIndex, countOnly = true))
-        var corrections: Map<String, String> = emptyMap()
-
-        if (total == 0) {
-            val correctionMap = words.mapNotNull { w -> closestWord(w)?.let { w to it } }.toMap()
-            if (correctionMap.isNotEmpty()) {
-                val correctedWords = words.map { correctionMap[it] ?: it }
-                val correctedTotal = db.verseDao().countRaw(SearchQueryBuilder.build(correctedWords, bookIndex, countOnly = true))
-                if (correctedTotal > 0) {
-                    searchWords = correctedWords
-                    total = correctedTotal
-                    corrections = correctionMap
-                }
-            }
-        }
-
-        val verses = db.verseDao().searchRaw(SearchQueryBuilder.build(searchWords, bookIndex, countOnly = false, limit = limit))
-        return SearchResult(verses, total, corrections)
-    }
+        db.verseDao().byReference(bookIndex, chapter, verse)
 
     fun tagsFlow(): Flow<List<Tag>> = db.tagDao().allTags()
     fun entriesForTag(tagId: Long): Flow<List<VerseTagEntry>> = db.entryDao().entriesForTag(tagId)
@@ -104,48 +34,222 @@ class BibleRepository(private val db: AppDatabase) {
     fun allEntriesFlow(): Flow<List<VerseTagEntry>> = db.entryDao().allEntriesFlow()
 
     fun historyFlow(): Flow<List<ReadingHistoryEntry>> = db.historyDao().recentFlow()
+
     suspend fun recordChapterView(bookIndex: Int, book: String, chapter: Int) {
-        db.historyDao().recordView(ReadingHistoryEntry(bookIndex, book, chapter, System.currentTimeMillis()))
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val key = "chapter:${BibleResourceIds.KJV_EDITION}:$bookIndex:$chapter"
+            val existing = db.studyTargetDao().byKey(key)
+            val targetId = existing?.id ?: db.studyTargetDao().insert(
+                StudyTargetEntity(
+                    targetKey = key,
+                    targetType = "chapter",
+                    referenceSnapshot = "$book $chapter",
+                    bookIndexSnapshot = bookIndex,
+                    bookNameSnapshot = book,
+                    chapterLabel = chapter.toString(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            ).let { inserted ->
+                if (inserted > 0) inserted else db.studyTargetDao().byKey(key)?.id
+                    ?: error("Could not create reading history target")
+            }
+            db.historyDao().insertEvent(
+                ReadingEventEntity(
+                    targetId = targetId,
+                    bookIndexSnapshot = bookIndex,
+                    bookNameSnapshot = book,
+                    chapterLabel = chapter.toString(),
+                    openedAt = now
+                )
+            )
+        }
     }
+
     suspend fun clearHistory() = db.historyDao().clearAll()
 
+    suspend fun searchVerses(
+        query: String,
+        bookIndex: Int? = null,
+        limit: Int = 2000,
+        offset: Int = 0
+    ): SearchResult {
+        val raw = query.trim()
+        if (raw.isEmpty()) return SearchResult(emptyList(), 0)
+
+        val quoted = raw.length >= 2 && raw.first() == '"' && raw.last() == '"'
+        val source = if (quoted) raw.substring(1, raw.length - 1) else raw
+        val tokens = Regex("[\\p{L}\\p{N}]+")
+            .findAll(source.lowercase(Locale.ROOT))
+            .map { it.value }
+            .toList()
+        if (tokens.isEmpty()) return SearchResult(emptyList(), 0)
+
+        val match = if (quoted) {
+            "\"" + tokens.joinToString(" ") + "\""
+        } else {
+            tokens.joinToString(" AND ")
+        }
+
+        val count = db.verseDao().countSearch(match, bookIndex)
+        if (count == 0) return SearchResult(emptyList(), 0)
+        val safeLimit = limit.coerceIn(1, 500)
+        val safeOffset = offset.coerceAtLeast(0)
+        val results = db.verseDao().search(match, bookIndex, safeLimit, safeOffset)
+        return SearchResult(results, count)
+    }
+
     suspend fun getOrCreateTag(name: String, colorHex: String = "#4A6FA5"): Tag {
-        val trimmed = name.trim().split(" ")
-            .joinToString(" ") { word ->
-                word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-            }
-        db.tagDao().byName(trimmed)?.let { return it }
-        val id = db.tagDao().insert(Tag(name = trimmed, colorHex = colorHex))
-        return db.tagDao().byName(trimmed) ?: Tag(id = id, name = trimmed, colorHex = colorHex)
+        val displayName = normalizeDisplayName(name)
+        require(displayName.isNotBlank()) { "Tag name cannot be empty" }
+        val normalized = normalizeTag(displayName)
+
+        return db.withTransaction {
+            db.tagDao().byNormalizedName(normalized)?.toTag()?.let { return@withTransaction it }
+
+            val now = System.currentTimeMillis()
+            val stableId = UUID.randomUUID().toString()
+            db.tagDao().insert(
+                TagEntity(
+                    stableId = stableId,
+                    name = displayName,
+                    normalizedName = normalized,
+                    colorHex = colorHex,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            db.tagDao().byNormalizedName(normalized)?.toTag()
+                ?: error("Tag insert did not produce a row")
+        }
     }
 
-    suspend fun deleteTag(tag: Tag) = db.tagDao().delete(tag)
-
-    suspend fun updateTag(tag: Tag) = db.tagDao().update(tag)
-
-    /** Moves all entries from [sourceTag] into [targetTag], then deletes [sourceTag]. */
-    suspend fun mergeTag(sourceTag: Tag, targetTag: Tag) {
-        db.entryDao().reassignTag(sourceTag.id, targetTag.id)
-        db.tagDao().delete(sourceTag)
+    suspend fun deleteTag(tag: Tag) {
+        db.tagDao().deleteById(tag.id)
     }
 
-    suspend fun saveEntry(verse: Verse, tagId: Long, note: String) {
-        db.entryDao().insert(
-            VerseTagEntry(
-                verseId = verse.id,
-                book = verse.book,
-                chapter = verse.chapter,
-                verse = verse.verse,
-                verseText = verse.text,
-                tagId = tagId,
-                note = note,
-                dirty = true
+    suspend fun updateTag(tag: Tag) {
+        val displayName = normalizeDisplayName(tag.name)
+        require(displayName.isNotBlank()) { "Tag name cannot be empty" }
+        val existing = db.tagDao().byId(tag.id) ?: return
+        db.tagDao().update(
+            existing.copy(
+                name = displayName,
+                normalizedName = normalizeTag(displayName),
+                colorHex = tag.colorHex,
+                updatedAt = System.currentTimeMillis()
             )
         )
     }
 
-    suspend fun updateEntry(entry: VerseTagEntry) =
-        db.entryDao().update(entry.copy(updatedAt = System.currentTimeMillis(), dirty = true))
+    /** Reassigns classifications without touching the independent study notes. */
+    suspend fun mergeTag(sourceTag: Tag, targetTag: Tag) {
+        if (sourceTag.id == targetTag.id) return
+        db.withTransaction {
+            db.tagAssignmentDao().moveAssignments(sourceTag.id, targetTag.id)
+            db.tagAssignmentDao().deleteForTag(sourceTag.id)
+            db.tagDao().deleteById(sourceTag.id)
+        }
+    }
 
-    suspend fun deleteEntry(entry: VerseTagEntry) = db.entryDao().delete(entry)
+    suspend fun saveEntry(verse: Verse, tagId: Long, note: String) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val targetKey = verse.passageKey.ifBlank {
+                "legacy-kjv:${verse.bookIndex}:${verse.chapter}:${verse.verse}"
+            }
+            val bookKey = KJV_BOOK_KEYS.getOrNull(verse.bookIndex)
+            val current = db.studyTargetDao().byKey(targetKey)
+            val targetId = current?.id ?: db.studyTargetDao().insert(
+                StudyTargetEntity(
+                    targetKey = targetKey,
+                    targetType = "passage",
+                    referenceSnapshot = "${verse.book} ${verse.chapter}:${verse.verse}",
+                    textSnapshot = verse.text,
+                    editionId = BibleResourceIds.KJV_EDITION,
+                    referenceSchemeId = BibleResourceIds.KJV_REFERENCE_SCHEME,
+                    bookKey = bookKey,
+                    bookIndexSnapshot = verse.bookIndex,
+                    bookNameSnapshot = verse.book,
+                    chapterLabel = verse.chapter.toString(),
+                    startVerseLabel = verse.verse.toString(),
+                    legacyReferenceId = verse.id,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            ).let { inserted ->
+                if (inserted > 0) inserted else db.studyTargetDao().byKey(targetKey)?.id
+                    ?: error("Could not create study target")
+            }
+
+            db.tagAssignmentDao().insert(
+                TagAssignmentEntity(
+                    targetId = targetId,
+                    tagId = tagId,
+                    createdAt = now
+                )
+            )
+
+            if (note.isNotBlank()) {
+                val noteId = UUID.randomUUID().toString()
+                db.studyNoteDao().insert(
+                    StudyNoteEntity(
+                        noteId = noteId,
+                        title = "",
+                        body = note,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+            }
+        }
+    }
+
+    suspend fun updateEntry(entry: VerseTagEntry) {
+        db.withTransaction {
+            val targetId = db.studyTargetDao().targetIdForAssignment(entry.id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            val existing = db.studyNoteDao().latestForTarget(targetId)
+            if (existing == null) {
+                val noteId = UUID.randomUUID().toString()
+                db.studyNoteDao().insert(
+                    StudyNoteEntity(noteId, "", entry.note, now, now)
+                )
+                db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+            } else {
+                db.studyNoteDao().update(existing.copy(body = entry.note, updatedAt = now))
+            }
+        }
+    }
+
+    /** Removing a tag assignment does not delete notes attached to the passage. */
+    suspend fun deleteEntry(entry: VerseTagEntry) {
+        db.tagAssignmentDao().deleteById(entry.id)
+    }
+
+    private fun normalizeDisplayName(value: String): String =
+        value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { word ->
+            word.replaceFirstChar { first ->
+                if (first.isLowerCase()) first.titlecase(Locale.ROOT) else first.toString()
+            }
+        }
+
+    private fun normalizeTag(value: String): String =
+        value.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    private fun TagEntity.toTag(): Tag =
+        Tag(id = id, name = name, colorHex = colorHex, createdAt = createdAt, stableId = stableId)
+
+    private companion object {
+        val KJV_BOOK_KEYS = listOf(
+            "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI",
+            "1CH","2CH","EZR","NEH","EST","JOB","PSA","PRO","ECC","SNG","ISA","JER",
+            "LAM","EZK","DAN","HOS","JOL","AMO","OBA","JON","MIC","NAM","HAB","ZEP",
+            "HAG","ZEC","MAL","MAT","MRK","LUK","JHN","ACT","ROM","1CO","2CO","GAL",
+            "EPH","PHP","COL","1TH","2TH","1TI","2TI","TIT","PHM","HEB","JAS","1PE",
+            "2PE","1JN","2JN","3JN","JUD","REV"
+        )
+    }
 }

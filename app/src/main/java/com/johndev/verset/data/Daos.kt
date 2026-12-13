@@ -1,133 +1,313 @@
 package com.johndev.verset.data
 
-import androidx.room.*
-import androidx.sqlite.db.SimpleSQLiteQuery
-import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface VerseDao {
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAll(verses: List<Verse>)
-
-    @Query("SELECT COUNT(*) FROM verses")
-    suspend fun count(): Int
-
-    @Query("SELECT * FROM verses WHERE bookIndex = :bookIndex AND chapter = :chapter ORDER BY verse ASC")
-    fun versesInChapter(bookIndex: Int, chapter: Int): Flow<List<Verse>>
-
-    @Query("SELECT * FROM verses WHERE bookIndex = :bookIndex AND chapter = :chapter ORDER BY verse ASC")
-    suspend fun versesInChapterOnce(bookIndex: Int, chapter: Int): List<Verse>
-
-    /**
-     * Every word in the query must appear somewhere in the verse text (any order,
-     * anywhere) — a real multi-word search instead of one exact-phrase substring.
-     * No artificial result cap: this returns every matching verse in the KJV.
-     */
-    @RawQuery
-    suspend fun searchRaw(query: SupportSQLiteQuery): List<Verse>
-
-    @RawQuery
-    suspend fun countRaw(query: SupportSQLiteQuery): Int
-
-    /** All distinct words in the KJV — built once, used for typo-tolerant "did you mean" fallback. */
-    @Query("SELECT text FROM verses")
-    suspend fun allVerseTexts(): List<String>
-
-    @Query("SELECT * FROM verses WHERE id = :id")
-    suspend fun byId(id: Long): Verse?
-}
-
-object SearchQueryBuilder {
-    fun build(words: List<String>, bookIndex: Int?, countOnly: Boolean, limit: Int = 2000): SupportSQLiteQuery {
-        val clauses = words.map { "text LIKE ?" }.toMutableList()
-        val args = mutableListOf<Any>()
-        words.forEach { args.add("%$it%") }
-        if (bookIndex != null) {
-            clauses.add("bookIndex = ?")
-            args.add(bookIndex)
-        }
-        val where = clauses.joinToString(" AND ")
-        val sql = if (countOnly) {
-            "SELECT COUNT(*) FROM verses WHERE $where"
-        } else {
-            "SELECT * FROM verses WHERE $where ORDER BY bookIndex, chapter, verse LIMIT $limit"
-        }
-        return SimpleSQLiteQuery(sql, args.toTypedArray())
-    }
+interface ResourceDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertResource(resource: ResourceEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRelease(release: ResourceReleaseEntity)
+    @Query("SELECT * FROM resource_releases WHERE releaseId = :releaseId LIMIT 1")
+    suspend fun releaseById(releaseId: String): ResourceReleaseEntity?
+    @Query("SELECT COUNT(*) FROM text_units WHERE resourceReleaseId = :releaseId")
+    suspend fun textUnitCount(releaseId: String): Int
+    @Update
+    suspend fun updateRelease(release: ResourceReleaseEntity)
+    @Query("SELECT EXISTS(SELECT 1 FROM resource_releases WHERE resourceId = :resourceId AND isActive = 1 AND isVerified = 1)")
+    suspend fun hasActiveVerifiedRelease(resourceId: String): Boolean
+    @Query("UPDATE resource_releases SET isActive = 0 WHERE resourceId = :resourceId")
+    suspend fun deactivateReleases(resourceId: String)
 }
 
 @Dao
 interface BookDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertBooks(books: List<BookEntity>)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCanonProfile(profile: CanonProfileEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCanonBooks(rows: List<CanonProfileBookEntity>)
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAll(books: List<BookMeta>)
+    suspend fun insertAliases(rows: List<BookAliasEntity>)
 
-    @Query("SELECT COUNT(*) FROM books")
-    suspend fun count(): Int
+    @Query("""
+        SELECT b.sortOrder AS bookIndex, bk.name AS name, bk.testament AS testament, bk.chapterCount AS chapterCount
+        FROM canon_profile_books b INNER JOIN books bk ON bk.bookKey = b.bookKey
+        WHERE b.profileId = 'verset.canon.protestant-66' ORDER BY b.sortOrder ASC
+    """)
+    fun booksForCanon(): Flow<List<BookMeta>>
 
-    @Query("SELECT * FROM books ORDER BY bookIndex ASC")
-    fun allBooks(): Flow<List<BookMeta>>
+    @Query("""
+        SELECT b.sortOrder AS bookIndex, bk.name AS name, bk.testament AS testament, bk.chapterCount AS chapterCount
+        FROM canon_profile_books b INNER JOIN books bk ON bk.bookKey = b.bookKey
+        WHERE b.profileId = 'verset.canon.protestant-66' ORDER BY b.sortOrder ASC
+    """)
+    suspend fun booksForCanonOnce(): List<BookMeta>
 }
 
 @Dao
-interface ReadingHistoryDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun recordView(entry: ReadingHistoryEntry)
+interface VerseDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPassageAnchors(rows: List<PassageAnchorEntity>): List<Long>
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTextUnits(rows: List<TextUnitEntity>)
 
-    @Query("SELECT * FROM reading_history ORDER BY viewedAt DESC LIMIT :limit")
-    fun recentFlow(limit: Int = 20): Flow<List<ReadingHistoryEntry>>
+    @Query("""
+        SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
+               pa.bookOrder AS bookIndex, b.name AS book,
+               CAST(pa.chapterLabel AS INTEGER) AS chapter, CAST(pa.startVerseLabel AS INTEGER) AS verse,
+               tu.text AS text, pa.stableKey AS passageKey
+        FROM text_units tu
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN books b ON b.bookKey = pa.bookKey
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND pa.bookOrder = :bookIndex AND pa.chapterLabel = CAST(:chapter AS TEXT)
+          AND tu.unitType = 'verse'
+        ORDER BY CAST(pa.startVerseLabel AS INTEGER) ASC
+    """)
+    fun versesInChapter(bookIndex: Int, chapter: Int): Flow<List<Verse>>
 
-    @Query("DELETE FROM reading_history")
-    suspend fun clearAll()
+    @Query("""
+        SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
+               pa.bookOrder AS bookIndex, b.name AS book,
+               CAST(pa.chapterLabel AS INTEGER) AS chapter, CAST(pa.startVerseLabel AS INTEGER) AS verse,
+               tu.text AS text, pa.stableKey AS passageKey
+        FROM text_units tu
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN books b ON b.bookKey = pa.bookKey
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND pa.bookOrder = :bookIndex AND pa.chapterLabel = CAST(:chapter AS TEXT)
+          AND tu.unitType = 'verse'
+        ORDER BY CAST(pa.startVerseLabel AS INTEGER) ASC
+    """)
+    suspend fun versesInChapterOnce(bookIndex: Int, chapter: Int): List<Verse>
+
+    @Query("""
+        SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
+               pa.bookOrder AS bookIndex, b.name AS book,
+               CAST(pa.chapterLabel AS INTEGER) AS chapter, CAST(pa.startVerseLabel AS INTEGER) AS verse,
+               tu.text AS text, pa.stableKey AS passageKey
+        FROM text_units tu
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN books b ON b.bookKey = pa.bookKey
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND pa.bookOrder = :bookIndex AND pa.chapterLabel = CAST(:chapter AS TEXT)
+          AND pa.startVerseLabel = CAST(:verse AS TEXT) AND tu.unitType = 'verse'
+        LIMIT 1
+    """)
+    suspend fun byReference(bookIndex: Int, chapter: Int, verse: Int): Verse?
+
+    @Query("""
+        SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
+               pa.bookOrder AS bookIndex, b.name AS book,
+               CAST(pa.chapterLabel AS INTEGER) AS chapter, CAST(pa.startVerseLabel AS INTEGER) AS verse,
+               tu.text AS text, pa.stableKey AS passageKey
+        FROM text_units_fts
+        INNER JOIN text_units tu ON tu.id = text_units_fts.rowid
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN books b ON b.bookKey = pa.bookKey
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE text_units_fts MATCH :matchQuery
+          AND rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND tu.unitType = 'verse' AND (:bookIndex IS NULL OR pa.bookOrder = :bookIndex)
+        ORDER BY pa.bookOrder, CAST(pa.chapterLabel AS INTEGER), CAST(pa.startVerseLabel AS INTEGER)
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun search(matchQuery: String, bookIndex: Int?, limit: Int, offset: Int): List<Verse>
+
+    @Query("""
+        SELECT COUNT(*)
+        FROM text_units_fts
+        INNER JOIN text_units tu ON tu.id = text_units_fts.rowid
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE text_units_fts MATCH :matchQuery AND rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND tu.unitType = 'verse' AND (:bookIndex IS NULL OR pa.bookOrder = :bookIndex)
+    """)
+    suspend fun countSearch(matchQuery: String, bookIndex: Int?): Int
+
+    @Query("SELECT COUNT(*) FROM text_units WHERE resourceReleaseId = :releaseId")
+    suspend fun countForRelease(releaseId: String): Int
 }
 
 @Dao
 interface TagDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insert(tag: Tag): Long
-
-    @Query("SELECT * FROM tags ORDER BY name ASC")
+    suspend fun insert(tag: TagEntity): Long
+    @Query("SELECT id, stableId, name, normalizedName, colorHex, createdAt, updatedAt FROM tags ORDER BY name COLLATE NOCASE")
     fun allTags(): Flow<List<Tag>>
-
-    @Query("SELECT * FROM tags WHERE name = :name LIMIT 1")
-    suspend fun byName(name: String): Tag?
-
+    @Query("SELECT * FROM tags WHERE normalizedName = :normalizedName LIMIT 1")
+    suspend fun byNormalizedName(normalizedName: String): TagEntity?
+    @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): TagEntity?
     @Update
-    suspend fun update(tag: Tag)
+    suspend fun update(tag: TagEntity)
+    @Query("DELETE FROM tags WHERE id = :tagId")
+    suspend fun deleteById(tagId: Long)
+}
 
-    @Delete
-    suspend fun delete(tag: Tag)
+@Dao
+interface StudyTargetDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(target: StudyTargetEntity): Long
+    @Query("SELECT * FROM study_targets WHERE targetKey = :targetKey LIMIT 1")
+    suspend fun byKey(targetKey: String): StudyTargetEntity?
+    @Query("SELECT * FROM study_targets WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): StudyTargetEntity?
+    @Query("SELECT targetId FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
+    suspend fun targetIdForAssignment(assignmentId: Long): Long?
+}
+
+@Dao
+interface StudyNoteDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(note: StudyNoteEntity)
+    @Update
+    suspend fun update(note: StudyNoteEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun linkTarget(link: NoteTargetEntity)
+    @Query("""
+        SELECT sn.* FROM study_notes sn INNER JOIN note_targets nt ON nt.noteId = sn.noteId
+        WHERE nt.targetId = :targetId ORDER BY sn.updatedAt DESC LIMIT 1
+    """)
+    suspend fun latestForTarget(targetId: Long): StudyNoteEntity?
+}
+
+@Dao
+interface TagAssignmentDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(assignment: TagAssignmentEntity): Long
+    @Query("UPDATE OR IGNORE tag_assignments SET tagId = :targetTagId WHERE tagId = :sourceTagId")
+    suspend fun moveAssignments(sourceTagId: Long, targetTagId: Long)
+    @Query("DELETE FROM tag_assignments WHERE tagId = :tagId")
+    suspend fun deleteForTag(tagId: Long)
+    @Query("DELETE FROM tag_assignments WHERE id = :assignmentId")
+    suspend fun deleteById(assignmentId: Long)
 }
 
 @Dao
 interface VerseTagEntryDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(entry: VerseTagEntry): Long
+    @Query("""
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId,
+               COALESCE(st.bookNameSnapshot, '') AS book,
+               CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
+               CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
+               COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
+               COALESCE((SELECT sn.body FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id ORDER BY sn.updatedAt DESC LIMIT 1), '') AS note,
+               ta.createdAt AS createdAt,
+               COALESCE((SELECT MAX(sn.updatedAt) FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id), ta.createdAt) AS updatedAt,
+               NULL AS remoteId, 0 AS dirty
+        FROM tag_assignments ta INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId ORDER BY ta.createdAt DESC
+    """)
+    fun allEntriesFlow(): Flow<List<VerseTagEntry>>
 
-    @Update
-    suspend fun update(entry: VerseTagEntry)
-
-    @Delete
-    suspend fun delete(entry: VerseTagEntry)
-
-    @Query("SELECT * FROM verse_tag_entries WHERE tagId = :tagId ORDER BY createdAt DESC")
+    @Query("""
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
+               CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
+               CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
+               COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
+               COALESCE((SELECT sn.body FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id ORDER BY sn.updatedAt DESC LIMIT 1), '') AS note,
+               ta.createdAt AS createdAt,
+               COALESCE((SELECT MAX(sn.updatedAt) FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id), ta.createdAt) AS updatedAt,
+               NULL AS remoteId, 0 AS dirty
+        FROM tag_assignments ta INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId
+        WHERE ta.tagId = :tagId ORDER BY ta.createdAt DESC
+    """)
     fun entriesForTag(tagId: Long): Flow<List<VerseTagEntry>>
 
-    @Query("SELECT * FROM verse_tag_entries WHERE verseId = :verseId")
+    @Query("""
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
+               CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
+               CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
+               COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
+               COALESCE((SELECT sn.body FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id ORDER BY sn.updatedAt DESC LIMIT 1), '') AS note,
+               ta.createdAt AS createdAt,
+               COALESCE((SELECT MAX(sn.updatedAt) FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id), ta.createdAt) AS updatedAt,
+               NULL AS remoteId, 0 AS dirty
+        FROM tag_assignments ta INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId
+        WHERE st.legacyReferenceId = :verseId ORDER BY ta.createdAt DESC
+    """)
     fun entriesForVerse(verseId: Long): Flow<List<VerseTagEntry>>
 
-    @Query("SELECT DISTINCT verseId FROM verse_tag_entries")
+    @Query("SELECT DISTINCT legacyReferenceId FROM study_targets WHERE legacyReferenceId IS NOT NULL AND id IN (SELECT targetId FROM tag_assignments)")
     fun taggedVerseIds(): Flow<List<Long>>
 
-    @Query("SELECT * FROM verse_tag_entries WHERE dirty = 1")
-    suspend fun dirtyEntries(): List<VerseTagEntry>
+    @Query("SELECT * FROM tags WHERE id = :tagId LIMIT 1")
+    suspend fun tagById(tagId: Long): TagEntity?
+    @Query("SELECT * FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
+    suspend fun assignmentById(assignmentId: Long): TagAssignmentEntity?
+    @Query("SELECT * FROM study_notes WHERE noteId IN (SELECT noteId FROM note_targets WHERE targetId = :targetId) ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latestNoteForTarget(targetId: Long): StudyNoteEntity?
+    @Query("SELECT * FROM study_targets WHERE id = :targetId LIMIT 1")
+    suspend fun targetById(targetId: Long): StudyTargetEntity?
+    @Query("SELECT * FROM study_targets WHERE legacyReferenceId = :verseId LIMIT 1")
+    suspend fun targetForLegacyVerse(verseId: Long): StudyTargetEntity?
+}
 
-    @Query("SELECT * FROM verse_tag_entries")
-    suspend fun allEntriesOnce(): List<VerseTagEntry>
+@Dao
+interface ReadingHistoryDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertEvent(event: ReadingEventEntity)
+    @Query("""
+        SELECT bookIndexSnapshot AS bookIndex, bookNameSnapshot AS book,
+               CAST(chapterLabel AS INTEGER) AS chapter, openedAt AS viewedAt
+        FROM reading_events ORDER BY openedAt DESC LIMIT :limit
+    """)
+    fun recentFlow(limit: Int = 30): Flow<List<ReadingHistoryEntry>>
+    @Query("DELETE FROM reading_events")
+    suspend fun clearAll()
+}
 
-    @Query("UPDATE verse_tag_entries SET tagId = :newTagId WHERE tagId = :oldTagId")
-    suspend fun reassignTag(oldTagId: Long, newTagId: Long)
+object BibleResourceIds {
+    const val KJV_RESOURCE = "org.verset.bible.kjv"
+    const val KJV_EDITION = "verset.edition.kjv-bundled"
+    const val KJV_REFERENCE_SCHEME = "verset.reference.kjv-bundled-native"
+    const val KJV_CANON_PROFILE = "verset.canon.protestant-66"
+    const val KJV_PROVENANCE_SOURCE = "verset.source.bundled-kjv"
+}
 
-    @Query("SELECT * FROM verse_tag_entries")
-    fun allEntriesFlow(): Flow<List<VerseTagEntry>>
+@Dao
+interface ReferenceSchemeDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(scheme: ReferenceSchemeEntity)
+}
+@Dao
+interface EditionDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(edition: BibleEditionEntity)
+}
+@Dao
+interface ProvenanceDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSource(source: ProvenanceSourceEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRecord(record: ProvenanceRecordEntity)
 }

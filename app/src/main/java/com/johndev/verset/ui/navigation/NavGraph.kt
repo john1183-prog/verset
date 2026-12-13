@@ -19,7 +19,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.repository.BibleRepository
-import com.johndev.verset.repository.SyncRepository
 import com.johndev.verset.ui.screens.HomeScreen
 import com.johndev.verset.ui.screens.MyVersesScreen
 import com.johndev.verset.ui.screens.ReaderScreen
@@ -37,14 +36,10 @@ private val tabs = listOf(
 @Composable
 fun VersetNavGraph(
     repository: BibleRepository,
-    syncRepository: SyncRepository,
     prefs: Prefs,
     onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit
 ) {
     val navController: NavHostController = rememberNavController()
-
-    // Shared "jump to this chapter" signal so Home's "Read in context" button
-    // can hand off a target (bookIndex, chapter) to the Reader tab.
     var pendingJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     Scaffold(
@@ -111,7 +106,6 @@ fun VersetNavGraph(
             composable("settings") {
                 SettingsScreen(
                     prefs = prefs,
-                    syncRepository = syncRepository,
                     onDarkModeChange = onDarkModeChange
                 )
             }

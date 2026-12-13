@@ -1,75 +1,246 @@
 package com.johndev.verset.data
 
 import android.content.Context
+import android.util.JsonReader
+import android.util.Log
 import androidx.room.withTransaction
 import org.json.JSONArray
+import java.io.InputStreamReader
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.Locale
 
-/**
- * Parses the bundled assets/kjv_verses.json and assets/kjv_books.json into Room, once.
- * Uses org.json (built into Android, no extra dependency) to keep the app lightweight.
- * Runs off the main thread — call from a coroutine.
- *
- * The whole import runs inside a single Room transaction (db.withTransaction), so if
- * the process is killed partway through, nothing is committed — the next launch
- * retries the full import instead of silently ending up with a half-populated Bible.
- * Completion is tracked via Prefs.bibleLoaded, set only after the transaction commits.
- */
+/** Streams the bundled KJV into a verified, immutable resource release. */
 object BibleLoader {
+    private const val TAG = "VersetBibleLoader"
+    private const val RESOURCE_ID = BibleResourceIds.KJV_RESOURCE
+    private const val EDITION_ID = BibleResourceIds.KJV_EDITION
+    private const val SCHEME_ID = BibleResourceIds.KJV_REFERENCE_SCHEME
+    private const val CANON_ID = BibleResourceIds.KJV_CANON_PROFILE
+    private const val BATCH_SIZE = 300
 
-    suspend fun loadIfNeeded(context: Context, db: AppDatabase, prefs: Prefs) {
-        if (prefs.bibleLoaded) {
+    private val bookKeys = listOf(
+        "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI",
+        "1CH","2CH","EZR","NEH","EST","JOB","PSA","PRO","ECC","SNG","ISA","JER",
+        "LAM","EZK","DAN","HOS","JOL","AMO","OBA","JON","MIC","NAM","HAB","ZEP",
+        "HAG","ZEC","MAL","MAT","MRK","LUK","JHN","ACT","ROM","1CO","2CO","GAL",
+        "EPH","PHP","COL","1TH","2TH","1TI","2TI","TIT","PHM","HEB","JAS","1PE",
+        "2PE","1JN","2JN","3JN","JUD","REV"
+    )
+
+    private data class SourceVerse(val bookIndex: Int, val chapter: Int, val verse: Int, val text: String)
+
+    suspend fun loadIfNeeded(context: Context, db: AppDatabase, @Suppress("UNUSED_PARAMETER") prefs: Prefs) {
+        if (db.resourceDao().hasActiveVerifiedRelease(RESOURCE_ID)) {
             BibleLoadState.setLoading(false)
             return
         }
 
         BibleLoadState.setLoading(true)
         try {
-            db.withTransaction {
-                val booksJson = context.assets.open("kjv_books.json").bufferedReader().use { it.readText() }
-                val booksArray = JSONArray(booksJson)
-                val books = ArrayList<BookMeta>(booksArray.length())
-                for (i in 0 until booksArray.length()) {
-                    val o = booksArray.getJSONObject(i)
-                    books.add(
-                        BookMeta(
-                            bookIndex = o.getInt("index"),
-                            name = o.getString("name"),
-                            testament = o.getString("testament"),
-                            chapterCount = o.getInt("chapters")
-                        )
-                    )
-                }
-                db.bookDao().insertAll(books)
+            val expectedHash = sha256Asset(context, "kjv_verses.json")
+            val releaseId = "verset.kjv.bundle." + expectedHash.take(24)
+            val booksArray = JSONArray(
+                context.assets.open("kjv_books.json").bufferedReader().use { it.readText() }
+            )
+            require(booksArray.length() == bookKeys.size) { "Expected 66 KJV books, got ${booksArray.length()}" }
 
-                val versesJson = context.assets.open("kjv_verses.json").bufferedReader().use { it.readText() }
-                val versesArray = JSONArray(versesJson)
-                val batch = ArrayList<Verse>(2000)
-                for (i in 0 until versesArray.length()) {
-                    val o = versesArray.getJSONObject(i)
-                    val bookIndex = o.getInt("bookIndex")
-                    val chapter = o.getInt("chapter")
-                    val verseNum = o.getInt("verse")
-                    batch.add(
-                        Verse(
-                            id = verseId(bookIndex, chapter, verseNum),
-                            bookIndex = bookIndex,
-                            book = o.getString("book"),
-                            chapter = chapter,
-                            verse = verseNum,
-                            text = o.getString("text")
-                        )
-                    )
-                    if (batch.size >= 2000) {
-                        db.verseDao().insertAll(batch)
-                        batch.clear()
-                    }
-                }
-                if (batch.isNotEmpty()) db.verseDao().insertAll(batch)
+            val books = ArrayList<BookEntity>(booksArray.length())
+            val canonBooks = ArrayList<CanonProfileBookEntity>(booksArray.length())
+            val aliases = ArrayList<BookAliasEntity>(booksArray.length() * 2)
+            for (i in 0 until booksArray.length()) {
+                val item = booksArray.getJSONObject(i)
+                val index = item.getInt("index")
+                require(index == i && index in bookKeys.indices) { "Invalid KJV book index: $index" }
+                val name = item.getString("name")
+                val key = bookKeys[index]
+                books += BookEntity(key, name, item.getString("testament"), item.getInt("chapters"))
+                canonBooks += CanonProfileBookEntity(CANON_ID, key, index)
+                aliases += BookAliasEntity("$key:name", key, name, normalize(name))
+                val short = shortNames[index]
+                if (short != null) aliases += BookAliasEntity("$key:short", key, short, normalize(short))
             }
-            // Only reached if the transaction above committed successfully.
-            prefs.bibleLoaded = true
+
+            db.withTransaction {
+                db.resourceDao().insertResource(
+                    ResourceEntity(
+                        resourceId = RESOURCE_ID,
+                        resourceType = "bible",
+                        name = "Bundled King James Version dataset",
+                        sourceUrl = "https://github.com/aruljohn/Bible-kjv",
+                        licenseId = "MIT",
+                        licenseUrl = "https://github.com/aruljohn/Bible-kjv/blob/master/LICENSE",
+                        attribution = "Source named by the original Verset README; exact upstream revision is not pinned."
+                    )
+                )
+                db.resourceDao().insertRelease(
+                    ResourceReleaseEntity(
+                        releaseId, RESOURCE_ID, "bundle-sha256-$expectedHash",
+                        payloadSha256 = expectedHash,
+                        installedAt = System.currentTimeMillis()
+                    )
+                )
+                db.referenceSchemeDao().insert(
+                    ReferenceSchemeEntity(
+                        SCHEME_ID,
+                        "Bundled KJV native verse labels",
+                        "Reference labels supplied by the bundled JSON asset; upstream revision is not pinned."
+                    )
+                )
+                db.bookDao().insertCanonProfile(
+                    CanonProfileEntity(CANON_ID, "Protestant 66-book order", "verset-kjv-bundle-1")
+                )
+                db.bookDao().insertBooks(books)
+                db.bookDao().insertCanonBooks(canonBooks)
+                db.bookDao().insertAliases(aliases)
+                db.editionDao().insert(
+                    BibleEditionEntity(
+                        EDITION_ID, RESOURCE_ID,
+                        "King James Version (bundled dataset)", "KJV", "en",
+                        SCHEME_ID, CANON_ID, null
+                    )
+                )
+                db.provenanceDao().insertSource(
+                    ProvenanceSourceEntity(
+                        BibleResourceIds.KJV_PROVENANCE_SOURCE,
+                        "aruljohn-bible-kjv",
+                        "aruljohn/Bible-kjv (source named in original Verset README)",
+                        "Arul John",
+                        "https://github.com/aruljohn/Bible-kjv",
+                        "MIT",
+                        "Exact upstream source revision used to create this bundled asset is not pinned."
+                    )
+                )
+                db.provenanceDao().insertRecord(
+                    ProvenanceRecordEntity(
+                        "$releaseId:asset",
+                        BibleResourceIds.KJV_PROVENANCE_SOURCE,
+                        releaseId,
+                        "app/src/main/assets/kjv_verses.json",
+                        "bundled_source_dataset",
+                        limitations = "Source repo is named by README; exact upstream commit/release was not recorded."
+                    )
+                )
+
+                val parserDigest = MessageDigest.getInstance("SHA-256")
+                val digestStream = DigestInputStream(context.assets.open("kjv_verses.json"), parserDigest)
+                val anchors = ArrayList<PassageAnchorEntity>(BATCH_SIZE)
+                val records = ArrayList<SourceVerse>(BATCH_SIZE)
+                var sequence = 0
+
+                suspend fun flushBatch() {
+                    if (records.isEmpty()) return
+                    val ids = db.verseDao().insertPassageAnchors(anchors)
+                    check(ids.size == records.size) { "Anchor insert count mismatch" }
+                    val textUnits = ArrayList<TextUnitEntity>(records.size)
+                    records.forEachIndexed { i, row ->
+                        val bookKey = bookKeys[row.bookIndex]
+                        val stableKey = "$EDITION_ID:$SCHEME_ID:$bookKey:${row.chapter}:${row.verse}"
+                        textUnits += TextUnitEntity(
+                            stableUnitKey = "$releaseId:$stableKey",
+                            resourceReleaseId = releaseId,
+                            passageAnchorId = ids[i],
+                            unitType = "verse",
+                            text = row.text,
+                            sequence = sequence++
+                        )
+                    }
+                    db.verseDao().insertTextUnits(textUnits)
+                    anchors.clear()
+                    records.clear()
+                }
+
+                JsonReader(InputStreamReader(digestStream, Charsets.UTF_8)).use { reader ->
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        reader.beginObject()
+                        var bookIndex = -1
+                        var book = ""
+                        var chapter = -1
+                        var verse = -1
+                        var text = ""
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "bookIndex" -> bookIndex = reader.nextInt()
+                                "book" -> book = reader.nextString()
+                                "chapter" -> chapter = reader.nextInt()
+                                "verse" -> verse = reader.nextInt()
+                                "text" -> text = reader.nextString()
+                                else -> reader.skipValue()
+                            }
+                        }
+                        reader.endObject()
+                        require(bookIndex in books.indices) { "Invalid bookIndex $bookIndex" }
+                        require(books[bookIndex].name == book) { "KJV book/index mismatch at $bookIndex: $book" }
+                        require(chapter > 0 && verse > 0 && text.isNotBlank()) { "Invalid KJV verse near row $sequence" }
+
+                        val key = bookKeys[bookIndex]
+                        val stableKey = "$EDITION_ID:$SCHEME_ID:$key:$chapter:$verse"
+                        anchors += PassageAnchorEntity(
+                            stableKey = stableKey,
+                            editionId = EDITION_ID,
+                            referenceSchemeId = SCHEME_ID,
+                            bookKey = key,
+                            bookOrder = bookIndex,
+                            chapterLabel = chapter.toString(),
+                            startVerseLabel = verse.toString()
+                        )
+                        records += SourceVerse(bookIndex, chapter, verse, text)
+                        if (records.size >= BATCH_SIZE) flushBatch()
+                    }
+                    reader.endArray()
+                }
+                flushBatch()
+
+                val actualHash = parserDigest.digest().toHex()
+                check(actualHash == expectedHash) { "KJV asset changed while importing" }
+                val importedCount = db.verseDao().countForRelease(releaseId)
+                check(importedCount > 0) { "No text units imported" }
+
+                db.resourceDao().deactivateReleases(RESOURCE_ID)
+                db.resourceDao().updateRelease(
+                    ResourceReleaseEntity(
+                        releaseId, RESOURCE_ID, "bundle-sha256-$expectedHash",
+                        payloadSha256 = expectedHash,
+                        installedAt = System.currentTimeMillis(),
+                        isVerified = true,
+                        isActive = true
+                    )
+                )
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Bundled KJV installation failed", error)
+            throw error
         } finally {
             BibleLoadState.setLoading(false)
         }
     }
+
+    private fun sha256Asset(context: Context, name: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.assets.open(name).use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().toHex()
+    }
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+
+    private fun normalize(value: String): String =
+        value.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+    private val shortNames = listOf(
+        "Gen","Ex","Lev","Num","Deut","Josh","Judg","Ruth","1 Sam","2 Sam","1 Kgs","2 Kgs",
+        "1 Chr","2 Chr","Ezra","Neh","Esth","Job","Ps","Prov","Eccl","Song","Isa","Jer",
+        "Lam","Ezek","Dan","Hos","Joel","Amos","Obad","Jonah","Mic","Nah","Hab","Zeph",
+        "Hag","Zech","Mal","Matt","Mark","Luke","John","Acts","Rom","1 Cor","2 Cor","Gal",
+        "Eph","Phil","Col","1 Thess","2 Thess","1 Tim","2 Tim","Titus","Philem","Heb","Jas",
+        "1 Pet","2 Pet","1 John","2 John","3 John","Jude","Rev"
+    )
 }
