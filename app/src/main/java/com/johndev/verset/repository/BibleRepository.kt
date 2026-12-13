@@ -125,7 +125,7 @@ class BibleRepository(private val db: AppDatabase) {
 
     private fun buildFtsMatch(tokens: List<String>, quoted: Boolean): String =
         if (quoted) "\"" + tokens.joinToString(" ") + "\""
-        else tokens.joinToString(" AND ")
+        else tokens.joinToString(" AND ") { token -> "\"$token\"" }
 
     private suspend fun closestIndexedWord(word: String): String? {
         if (word.length < 3 || db.surfaceTermDao().contains(BibleResourceIds.KJV_RESOURCE, word)) return null

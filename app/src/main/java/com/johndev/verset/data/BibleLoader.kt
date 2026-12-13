@@ -32,7 +32,7 @@ object BibleLoader {
 
     private data class SourceVerse(val bookIndex: Int, val chapter: Int, val verse: Int, val text: String)
 
-    suspend fun loadIfNeeded(context: Context, db: AppDatabase, @Suppress("UNUSED_PARAMETER") prefs: Prefs) {
+    suspend fun loadIfNeeded(context: Context, db: AppDatabase) {
         BibleLoadState.setLoading(true)
         try {
             val expectedVerseHash = sha256Asset(context, "kjv_verses.json")
