@@ -3,6 +3,7 @@ package com.johndev.verset
 import android.app.Application
 import android.util.Log
 import com.johndev.verset.data.AppDatabase
+import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.BibleLoader
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.sync.SyncWorker
