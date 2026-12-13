@@ -18,7 +18,7 @@ import androidx.room.RoomDatabase
         TagEntity::class, TagAssignmentEntity::class, BookmarkEntity::class, HighlightEntity::class,
         StudyCollectionEntity::class, CollectionItemEntity::class, ReadingEventEntity::class,
         ReadingPositionEntity::class, StudySessionEntity::class, SessionTargetEntity::class,
-        PersonalRelationshipEntity::class
+        StudyWorkspaceStateEntity::class, PersonalRelationshipEntity::class
     ],
     version = 1,
     exportSchema = true
@@ -36,6 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun personalRelationshipDao(): PersonalRelationshipDao
     abstract fun readingPositionDao(): ReadingPositionDao
     abstract fun studySessionDao(): StudySessionDao
+    abstract fun studyWorkspaceStateDao(): StudyWorkspaceStateDao
     abstract fun tagAssignmentDao(): TagAssignmentDao
     abstract fun entryDao(): VerseTagEntryDao
     abstract fun historyDao(): ReadingHistoryDao

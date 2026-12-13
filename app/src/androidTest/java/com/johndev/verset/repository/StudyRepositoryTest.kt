@@ -183,6 +183,101 @@ class StudyRepositoryTest {
     }
 
     @Test
+    fun workspaceStateRestoresDestinationSearchAndInspectorContext() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val sessionId = repository.createSession("Workspace restore")
+            val defaultState = repository.workspaceStateFlow(sessionId).first()
+            assertEquals("read", defaultState?.activeDestination)
+            assertEquals("list", defaultState?.exploreView)
+            assertFalse(defaultState?.searchOpen ?: true)
+            assertEquals(null, defaultState?.inspectorTargetId)
+
+            val selected = StudyTargetInput(
+                "workspace:john316", "passage", "John 3:16", "For God so loved the world"
+            )
+            repository.updateWorkspaceState(
+                sessionId,
+                WorkspaceStateInput(
+                    activeDestination = "explore",
+                    activeEditionId = "verset.edition.kjv-bundled",
+                    exploreView = "graph",
+                    searchQuery = "God so loved",
+                    searchScope = "scripture",
+                    searchOpen = true,
+                    inspectorTarget = selected,
+                    inspectorExpanded = true
+                )
+            )
+
+            val restored = requireNotNull(repository.workspaceStateFlow(sessionId).first())
+            assertEquals("explore", restored.activeDestination)
+            assertEquals("verset.edition.kjv-bundled", restored.activeEditionId)
+            assertEquals("graph", restored.exploreView)
+            assertEquals("God so loved", restored.searchQuery)
+            assertEquals("scripture", restored.searchScope)
+            assertTrue(restored.searchOpen)
+            assertTrue(restored.inspectorExpanded)
+            assertEquals(
+                selected.targetKey,
+                database.studyTargetDao().byId(requireNotNull(restored.inspectorTargetId))?.targetKey
+            )
+
+            repository.updateWorkspaceState(
+                sessionId,
+                WorkspaceStateInput(
+                    activeDestination = "my_study",
+                    searchOpen = false,
+                    inspectorTarget = null,
+                    inspectorExpanded = false
+                )
+            )
+            val cleared = requireNotNull(repository.workspaceStateFlow(sessionId).first())
+            assertEquals("my_study", cleared.activeDestination)
+            assertFalse(cleared.searchOpen)
+            assertEquals(null, cleared.inspectorTargetId)
+            assertFalse(cleared.inspectorExpanded)
+
+            assertTrue(
+                "Invalid destinations must be rejected",
+                runCatching {
+                    repository.updateWorkspaceState(
+                        sessionId,
+                        WorkspaceStateInput(activeDestination = "settings")
+                    )
+                }.isFailure
+            )
+            assertTrue(
+                "An expanded inspector requires a target",
+                runCatching {
+                    repository.updateWorkspaceState(
+                        sessionId,
+                        WorkspaceStateInput(inspectorExpanded = true)
+                    )
+                }.isFailure
+            )
+            assertTrue(
+                "An invalid search scope must be rejected",
+                runCatching {
+                    repository.updateWorkspaceState(
+                        sessionId,
+                        WorkspaceStateInput(searchScope = "unknown")
+                    )
+                }.isFailure
+            )
+
+            repository.deleteSession(sessionId)
+            assertEquals(null, repository.workspaceStateFlow(sessionId).first())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun sessionsAndReadingPositionsAreScopedAndRestorable() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)

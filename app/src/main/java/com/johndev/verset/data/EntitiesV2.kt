@@ -502,6 +502,27 @@ data class StudySessionEntity(
 )
 
 @Entity(
+    tableName = "study_workspace_states",
+    foreignKeys = [
+        ForeignKey(entity = StudySessionEntity::class, parentColumns = ["sessionId"], childColumns = ["sessionId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = StudyTargetEntity::class, parentColumns = ["id"], childColumns = ["inspectorTargetId"], onDelete = ForeignKey.SET_NULL)
+    ],
+    indices = [Index("inspectorTargetId"), Index("updatedAt")]
+)
+data class StudyWorkspaceStateEntity(
+    @PrimaryKey val sessionId: String,
+    val activeDestination: String,
+    val activeEditionId: String? = null,
+    val exploreView: String = "list",
+    val searchQuery: String? = null,
+    val searchScope: String = "all",
+    val searchOpen: Boolean = false,
+    val inspectorTargetId: Long? = null,
+    val inspectorExpanded: Boolean = false,
+    val updatedAt: Long
+)
+
+@Entity(
     tableName = "session_targets",
     primaryKeys = ["sessionId", "targetId"],
     foreignKeys = [

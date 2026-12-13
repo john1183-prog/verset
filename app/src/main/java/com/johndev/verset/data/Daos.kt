@@ -498,6 +498,18 @@ interface StudySessionDao {
 }
 
 @Dao
+interface StudyWorkspaceStateDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(state: StudyWorkspaceStateEntity)
+
+    @Query("SELECT * FROM study_workspace_states WHERE sessionId = :sessionId LIMIT 1")
+    fun stateFlow(sessionId: String): Flow<StudyWorkspaceStateEntity?>
+
+    @Query("SELECT * FROM study_workspace_states WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun bySessionId(sessionId: String): StudyWorkspaceStateEntity?
+}
+
+@Dao
 interface BookmarkDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(bookmark: BookmarkEntity): Long

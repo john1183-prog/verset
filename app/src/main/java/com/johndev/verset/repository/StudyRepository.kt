@@ -27,6 +27,17 @@ data class StudyTargetInput(
     val startVerseLabel: String? = null
 )
 
+data class WorkspaceStateInput(
+    val activeDestination: String = "read",
+    val activeEditionId: String? = null,
+    val exploreView: String = "list",
+    val searchQuery: String? = null,
+    val searchScope: String = "all",
+    val searchOpen: Boolean = false,
+    val inspectorTarget: StudyTargetInput? = null,
+    val inspectorExpanded: Boolean = false
+)
+
 class StudyRepository(private val db: AppDatabase) {
     fun notesFlow(): Flow<List<StudyNoteView>> = db.studyNoteDao().allViewsFlow()
     fun bookmarksFlow(): Flow<List<BookmarkView>> = db.bookmarkDao().allFlow()
@@ -38,6 +49,49 @@ class StudyRepository(private val db: AppDatabase) {
         db.personalRelationshipDao().allFlow()
 
     fun sessionsFlow(): Flow<List<StudySessionView>> = db.studySessionDao().allFlow()
+
+    /** The last meaningful workspace state to restore when a saved session is resumed. */
+    fun workspaceStateFlow(sessionId: String): Flow<StudyWorkspaceStateEntity?> =
+        db.studyWorkspaceStateDao().stateFlow(sessionId)
+
+    suspend fun updateWorkspaceState(sessionId: String, state: WorkspaceStateInput) {
+        require(state.activeDestination in WORKSPACE_DESTINATIONS) {
+            "Unsupported workspace destination."
+        }
+        require(state.activeEditionId == null || state.activeEditionId.isNotBlank()) {
+            "Active edition ID cannot be blank."
+        }
+        require(state.exploreView in EXPLORE_VIEWS) { "Unsupported Explore view." }
+        require(state.searchScope in SEARCH_SCOPES) { "Unsupported search scope." }
+        require(state.searchQuery == null || state.searchQuery.length <= MAX_SEARCH_QUERY_LENGTH) {
+            "Saved search query is too long."
+        }
+        require(!state.inspectorExpanded || state.inspectorTarget != null) {
+            "An expanded inspector must have a selected target."
+        }
+
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val session = db.studySessionDao().byId(sessionId)
+                ?: error("Study session does not exist.")
+            val inspectorTargetId = state.inspectorTarget?.let { ensureTarget(it, now) }
+            db.studyWorkspaceStateDao().upsert(
+                StudyWorkspaceStateEntity(
+                    sessionId = sessionId,
+                    activeDestination = state.activeDestination,
+                    activeEditionId = state.activeEditionId,
+                    exploreView = state.exploreView,
+                    searchQuery = state.searchQuery,
+                    searchScope = state.searchScope,
+                    searchOpen = state.searchOpen,
+                    inspectorTargetId = inspectorTargetId,
+                    inspectorExpanded = state.inspectorExpanded,
+                    updatedAt = now
+                )
+            )
+            db.studySessionDao().update(session.copy(updatedAt = now))
+        }
+    }
 
     fun sessionTargetsFlow(sessionId: String): Flow<List<SessionTargetView>> =
         db.studySessionDao().targetsFlow(sessionId)
@@ -99,6 +153,15 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             db.studySessionDao().insert(
                 StudySessionEntity(sessionId, cleanTitle, SESSION_ACTIVE, null, now, now)
+            )
+            db.studyWorkspaceStateDao().upsert(
+                StudyWorkspaceStateEntity(
+                    sessionId = sessionId,
+                    activeDestination = "read",
+                    exploreView = "list",
+                    searchScope = "all",
+                    updatedAt = now
+                )
             )
             if (initialTarget != null) setCurrentTargetInsideTransaction(sessionId, initialTarget, now)
         }
@@ -201,6 +264,10 @@ class StudyRepository(private val db: AppDatabase) {
 
     private companion object {
         const val DEFAULT_READING_SCOPE = "default"
+        const val MAX_SEARCH_QUERY_LENGTH = 512
+        val WORKSPACE_DESTINATIONS = setOf("explore", "read", "library", "my_study")
+        val EXPLORE_VIEWS = setOf("list", "graph")
+        val SEARCH_SCOPES = setOf("all", "scripture", "notes", "library")
         const val SESSION_ACTIVE = "active"
         const val SESSION_PAUSED = "paused"
         const val SESSION_COMPLETED = "completed"
