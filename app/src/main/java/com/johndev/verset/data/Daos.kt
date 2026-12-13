@@ -202,21 +202,37 @@ interface StudyNoteDao {
 
     @Query("""
         SELECT sn.noteId, sn.title, sn.body, sn.createdAt, sn.updatedAt,
-               st.id AS targetId, st.targetKey, st.targetType,
-               st.referenceSnapshot, st.textSnapshot
+               (SELECT COUNT(*) FROM note_targets nt WHERE nt.noteId = sn.noteId) AS targetCount,
+               (SELECT GROUP_CONCAT(st.referenceSnapshot, ' • ')
+                FROM note_targets nt
+                INNER JOIN study_targets st ON st.id = nt.targetId
+                WHERE nt.noteId = sn.noteId) AS targetReferences
         FROM study_notes sn
-        INNER JOIN note_targets nt ON nt.noteId = sn.noteId
-        INNER JOIN study_targets st ON st.id = nt.targetId
         ORDER BY sn.updatedAt DESC
     """)
     fun allViewsFlow(): Flow<List<StudyNoteView>>
 
+    @Query("""
+        SELECT st.id AS targetId, st.targetKey, st.targetType,
+               st.referenceSnapshot, st.textSnapshot
+        FROM note_targets nt
+        INNER JOIN study_targets st ON st.id = nt.targetId
+        WHERE nt.noteId = :noteId
+        ORDER BY st.referenceSnapshot COLLATE NOCASE
+    """)
+    fun targetsForNoteFlow(noteId: String): Flow<List<StudyNoteTargetView>>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun linkTarget(link: NoteTargetEntity)
+    suspend fun linkTarget(link: NoteTargetEntity): Long
+
+    @Query("DELETE FROM note_targets WHERE noteId = :noteId AND targetId = :targetId")
+    suspend fun unlinkTarget(noteId: String, targetId: Long)
 
     @Query("""
         SELECT sn.* FROM study_notes sn INNER JOIN note_targets nt ON nt.noteId = sn.noteId
-        WHERE nt.targetId = :targetId ORDER BY sn.updatedAt DESC LIMIT 1
+        WHERE nt.targetId = :targetId
+          AND (SELECT COUNT(*) FROM note_targets nt2 WHERE nt2.noteId = sn.noteId) = 1
+        ORDER BY sn.updatedAt DESC LIMIT 1
     """)
     suspend fun latestForTarget(targetId: Long): StudyNoteEntity?
 }
@@ -316,12 +332,18 @@ interface ReadingHistoryDao {
 }
 
 
+/** One row per note. Target labels are summarized to avoid duplicate note cards. */
 data class StudyNoteView(
     val noteId: String,
     val title: String,
     val body: String,
     val createdAt: Long,
     val updatedAt: Long,
+    val targetCount: Int,
+    val targetReferences: String?
+)
+
+data class StudyNoteTargetView(
     val targetId: Long,
     val targetKey: String,
     val targetType: String,
@@ -384,6 +406,93 @@ data class PersonalRelationshipView(
     val createdAt: Long,
     val updatedAt: Long
 )
+
+@Dao
+interface ReadingPositionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(position: ReadingPositionEntity)
+
+    @Query("""
+        SELECT * FROM reading_positions
+        WHERE editionId = :editionId AND scopeKey = :scopeKey
+        LIMIT 1
+    """)
+    fun positionFlow(editionId: String, scopeKey: String): Flow<ReadingPositionEntity?>
+
+    @Query("DELETE FROM reading_positions WHERE editionId = :editionId AND scopeKey = :scopeKey")
+    suspend fun delete(editionId: String, scopeKey: String)
+}
+
+data class StudySessionView(
+    val sessionId: String,
+    val title: String,
+    val status: String,
+    val currentTargetId: Long?,
+    val currentReference: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val targetCount: Int
+)
+
+data class SessionTargetView(
+    val sessionId: String,
+    val targetId: Long,
+    val targetKey: String,
+    val targetType: String,
+    val referenceSnapshot: String,
+    val textSnapshot: String?,
+    val role: String,
+    val position: Int,
+    val note: String?
+)
+
+@Dao
+interface StudySessionDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(session: StudySessionEntity)
+
+    @Update
+    suspend fun update(session: StudySessionEntity)
+
+    @Query("SELECT * FROM study_sessions WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun byId(sessionId: String): StudySessionEntity?
+
+    @Query("""
+        SELECT s.sessionId, s.title, s.status, s.currentTargetId,
+               st.referenceSnapshot AS currentReference,
+               s.createdAt, s.updatedAt,
+               (SELECT COUNT(*) FROM session_targets x WHERE x.sessionId = s.sessionId) AS targetCount
+        FROM study_sessions s
+        LEFT JOIN study_targets st ON st.id = s.currentTargetId
+        ORDER BY s.updatedAt DESC
+    """)
+    fun allFlow(): Flow<List<StudySessionView>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addTarget(target: SessionTargetEntity): Long
+
+    @Query("""
+        SELECT x.sessionId, x.targetId, st.targetKey, st.targetType,
+               st.referenceSnapshot, st.textSnapshot, x.role, x.position, x.note
+        FROM session_targets x
+        INNER JOIN study_targets st ON st.id = x.targetId
+        WHERE x.sessionId = :sessionId
+        ORDER BY x.position ASC
+    """)
+    fun targetsFlow(sessionId: String): Flow<List<SessionTargetView>>
+
+    @Query("SELECT * FROM session_targets WHERE sessionId = :sessionId AND targetId = :targetId LIMIT 1")
+    suspend fun targetById(sessionId: String, targetId: Long): SessionTargetEntity?
+
+    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM session_targets WHERE sessionId = :sessionId")
+    suspend fun nextPosition(sessionId: String): Int
+
+    @Query("DELETE FROM session_targets WHERE sessionId = :sessionId AND targetId = :targetId")
+    suspend fun removeTarget(sessionId: String, targetId: Long)
+
+    @Query("DELETE FROM study_sessions WHERE sessionId = :sessionId")
+    suspend fun delete(sessionId: String)
+}
 
 @Dao
 interface BookmarkDao {

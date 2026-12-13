@@ -34,6 +34,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun highlightDao(): HighlightDao
     abstract fun studyCollectionDao(): StudyCollectionDao
     abstract fun personalRelationshipDao(): PersonalRelationshipDao
+    abstract fun readingPositionDao(): ReadingPositionDao
+    abstract fun studySessionDao(): StudySessionDao
     abstract fun tagAssignmentDao(): TagAssignmentDao
     abstract fun entryDao(): VerseTagEntryDao
     abstract fun historyDao(): ReadingHistoryDao

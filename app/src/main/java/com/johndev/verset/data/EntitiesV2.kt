@@ -468,14 +468,21 @@ data class ReadingEventEntity(
 
 @Entity(
     tableName = "reading_positions",
-    foreignKeys = [ForeignKey(entity = StudyTargetEntity::class, parentColumns = ["id"], childColumns = ["targetId"], onDelete = ForeignKey.RESTRICT)],
-    indices = [Index("targetId")]
+    primaryKeys = ["editionId", "scopeKey"],
+    foreignKeys = [
+        ForeignKey(entity = StudyTargetEntity::class, parentColumns = ["id"], childColumns = ["targetId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = StudySessionEntity::class, parentColumns = ["sessionId"], childColumns = ["sessionId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("targetId"), Index("sessionId"), Index("updatedAt")]
 )
 data class ReadingPositionEntity(
-    @PrimaryKey val editionId: String,
+    val editionId: String,
+    /** "default" for the ordinary reader, or the owning study-session UUID. */
+    val scopeKey: String,
     val targetId: Long,
     val readingMode: String,
     val scrollOffset: Float,
+    val sessionId: String? = null,
     val updatedAt: Long
 )
 

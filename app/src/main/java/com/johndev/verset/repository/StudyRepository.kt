@@ -37,16 +37,198 @@ class StudyRepository(private val db: AppDatabase) {
     fun personalRelationshipsFlow(): Flow<List<PersonalRelationshipView>> =
         db.personalRelationshipDao().allFlow()
 
-    suspend fun createNote(target: StudyTargetInput, title: String = "", body: String): String {
+    fun sessionsFlow(): Flow<List<StudySessionView>> = db.studySessionDao().allFlow()
+
+    fun sessionTargetsFlow(sessionId: String): Flow<List<SessionTargetView>> =
+        db.studySessionDao().targetsFlow(sessionId)
+
+    fun readingPositionFlow(
+        editionId: String,
+        sessionId: String? = null
+    ): Flow<ReadingPositionEntity?> =
+        db.readingPositionDao().positionFlow(editionId, sessionId ?: DEFAULT_READING_SCOPE)
+
+    suspend fun saveReadingPosition(
+        editionId: String,
+        target: StudyTargetInput,
+        readingMode: String,
+        scrollOffset: Float,
+        sessionId: String? = null
+    ) {
+        require(editionId.isNotBlank()) { "Edition ID cannot be empty." }
+        require(readingMode in READING_MODES) { "Unsupported reading mode." }
+        require(scrollOffset.isFinite() && scrollOffset >= 0f) { "Scroll offset must be finite and non-negative." }
+        require(target.editionId == null || target.editionId == editionId) {
+            "Reading position target belongs to a different edition."
+        }
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            if (sessionId != null) {
+                check(db.studySessionDao().byId(sessionId) != null) { "Study session does not exist." }
+            }
+            val targetId = ensureTarget(target, now)
+            db.readingPositionDao().upsert(
+                ReadingPositionEntity(
+                    editionId = editionId,
+                    scopeKey = sessionId ?: DEFAULT_READING_SCOPE,
+                    targetId = targetId,
+                    readingMode = readingMode,
+                    scrollOffset = scrollOffset,
+                    sessionId = sessionId,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun clearReadingPosition(editionId: String, sessionId: String? = null) {
+        db.readingPositionDao().delete(editionId, sessionId ?: DEFAULT_READING_SCOPE)
+    }
+
+    suspend fun createSession(
+        title: String = "Untitled study",
+        initialTarget: StudyTargetInput? = null
+    ): String {
+        val cleanTitle = title.trim().ifEmpty { "Untitled study" }
+        val now = System.currentTimeMillis()
+        val sessionId = UUID.randomUUID().toString()
+        db.withTransaction {
+            db.studySessionDao().insert(
+                StudySessionEntity(sessionId, cleanTitle, SESSION_ACTIVE, null, now, now)
+            )
+            if (initialTarget != null) setCurrentTargetInsideTransaction(sessionId, initialTarget, now)
+        }
+        return sessionId
+    }
+
+    suspend fun addTargetToSession(
+        sessionId: String,
+        target: StudyTargetInput,
+        role: String = "context",
+        note: String? = null
+    ): Boolean {
+        val cleanRole = role.trim().lowercase(Locale.ROOT)
+        require(cleanRole.isNotBlank()) { "Session target role cannot be empty." }
+        return db.withTransaction {
+            check(db.studySessionDao().byId(sessionId) != null) { "Study session does not exist." }
+            val now = System.currentTimeMillis()
+            val targetId = ensureTarget(target, now)
+            if (db.studySessionDao().targetById(sessionId, targetId) != null) {
+                return@withTransaction false
+            }
+            db.studySessionDao().addTarget(
+                SessionTargetEntity(
+                    sessionId, targetId, cleanRole,
+                    db.studySessionDao().nextPosition(sessionId),
+                    note?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            ) > 0
+        }
+    }
+
+    suspend fun setCurrentTarget(sessionId: String, target: StudyTargetInput) {
+        db.withTransaction {
+            setCurrentTargetInsideTransaction(sessionId, target, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun setSessionStatus(sessionId: String, status: String) {
+        val normalized = status.trim().lowercase(Locale.ROOT)
+        require(normalized in SESSION_STATUSES) { "Unsupported study-session status." }
+        db.withTransaction {
+            val current = db.studySessionDao().byId(sessionId) ?: return@withTransaction
+            db.studySessionDao().update(current.copy(status = normalized, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun pauseSession(sessionId: String) = setSessionStatus(sessionId, SESSION_PAUSED)
+
+    suspend fun resumeSession(sessionId: String) = setSessionStatus(sessionId, SESSION_ACTIVE)
+
+    suspend fun completeSession(sessionId: String) = setSessionStatus(sessionId, SESSION_COMPLETED)
+
+    suspend fun removeTargetFromSession(sessionId: String, targetKey: String) {
+        db.withTransaction {
+            val session = db.studySessionDao().byId(sessionId) ?: return@withTransaction
+            val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
+            if (session.currentTargetId == target.id) {
+                db.studySessionDao().update(session.copy(currentTargetId = null, updatedAt = System.currentTimeMillis()))
+            }
+            db.studySessionDao().removeTarget(sessionId, target.id)
+        }
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        db.studySessionDao().delete(sessionId)
+    }
+
+    private suspend fun setCurrentTargetInsideTransaction(
+        sessionId: String,
+        target: StudyTargetInput,
+        now: Long
+    ) {
+        val session = db.studySessionDao().byId(sessionId)
+            ?: error("Study session does not exist.")
+        val targetId = ensureTarget(target, now)
+        if (db.studySessionDao().targetById(sessionId, targetId) == null) {
+            db.studySessionDao().addTarget(
+                SessionTargetEntity(
+                    sessionId, targetId, "focus",
+                    db.studySessionDao().nextPosition(sessionId), null
+                )
+            )
+        }
+        db.studySessionDao().update(session.copy(currentTargetId = targetId, updatedAt = now))
+    }
+
+    private companion object {
+        const val DEFAULT_READING_SCOPE = "default"
+        const val SESSION_ACTIVE = "active"
+        const val SESSION_PAUSED = "paused"
+        const val SESSION_COMPLETED = "completed"
+        val SESSION_STATUSES = setOf(SESSION_ACTIVE, SESSION_PAUSED, SESSION_COMPLETED)
+        val READING_MODES = setOf("chapter", "continuous")
+    }
+
+    suspend fun createNote(target: StudyTargetInput, title: String = "", body: String): String =
+        createNote(listOf(target), title, body)
+
+    suspend fun createNote(
+        targets: List<StudyTargetInput>,
+        title: String = "",
+        body: String
+    ): String {
         require(title.isNotBlank() || body.isNotBlank()) { "A note needs a title or body." }
+        val distinctTargets = targets.distinctBy { it.targetKey }
+        require(distinctTargets.isNotEmpty()) { "A note must be linked to at least one study target." }
         val now = System.currentTimeMillis()
         val noteId = UUID.randomUUID().toString()
         db.withTransaction {
-            val targetId = ensureTarget(target, now)
             db.studyNoteDao().insert(StudyNoteEntity(noteId, title.trim(), body, now, now))
-            db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+            distinctTargets.forEach { target ->
+                val targetId = ensureTarget(target, now)
+                db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+            }
         }
         return noteId
+    }
+
+    fun noteTargetsFlow(noteId: String): Flow<List<StudyNoteTargetView>> =
+        db.studyNoteDao().targetsForNoteFlow(noteId)
+
+    suspend fun linkNoteToTarget(noteId: String, target: StudyTargetInput) {
+        db.withTransaction {
+            check(db.studyNoteDao().byId(noteId) != null) { "Note does not exist." }
+            val targetId = ensureTarget(target, System.currentTimeMillis())
+            db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+        }
+    }
+
+    suspend fun unlinkNoteFromTarget(noteId: String, targetKey: String) {
+        db.withTransaction {
+            val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
+            db.studyNoteDao().unlinkTarget(noteId, target.id)
+        }
     }
 
     suspend fun updateNote(noteId: String, title: String, body: String) {

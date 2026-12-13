@@ -97,6 +97,111 @@ class StudyRepositoryTest {
     }
 
     @Test
+    fun notesCanAttachToMultipleTargetsWithoutDuplicatingNoteRows() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val first = StudyTargetInput("note-target:first", "passage", "John 3:16", "For God so loved")
+            val second = StudyTargetInput("note-target:second", "passage", "Romans 5:8", "But God commendeth")
+
+            val noteId = repository.createNote(first, title = "Grace", body = "Compare these passages.")
+            repository.linkNoteToTarget(noteId, second)
+            repository.linkNoteToTarget(noteId, second)
+
+            val firstTargetId = requireNotNull(database.studyTargetDao().byKey(first.targetKey)).id
+            assertEquals(
+                "Legacy single-target note editing must not accidentally edit a note shared by several targets",
+                null,
+                database.studyNoteDao().latestForTarget(firstTargetId)
+            )
+
+            val notes = repository.notesFlow().first()
+            assertEquals("A note linked to two targets must still appear once", 1, notes.count { it.noteId == noteId })
+            assertEquals(2, notes.single().targetCount)
+            assertEquals(2, repository.noteTargetsFlow(noteId).first().size)
+
+            repository.unlinkNoteFromTarget(noteId, first.targetKey)
+            assertEquals(1, repository.noteTargetsFlow(noteId).first().size)
+            assertEquals("Romans 5:8", repository.notesFlow().first().single().targetReferences)
+
+            repository.unlinkNoteFromTarget(noteId, second.targetKey)
+            assertTrue("Unlinking the last target must not silently delete the user's note", repository.notesFlow().first().any { it.noteId == noteId && it.targetCount == 0 })
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun sessionsAndReadingPositionsAreScopedAndRestorable() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val john316 = StudyTargetInput(
+                "session:john316", "passage", "John 3:16", "For God so loved the world",
+                editionId = "verset.edition.kjv-bundled"
+            )
+            val romans85 = StudyTargetInput(
+                "session:romans85", "passage", "Romans 8:5", "For they that are after the flesh",
+                editionId = "verset.edition.kjv-bundled"
+            )
+
+            val sessionId = repository.createSession("Grace study", john316)
+            assertEquals("John 3:16", repository.sessionsFlow().first().single().currentReference)
+            assertEquals(1, repository.sessionTargetsFlow(sessionId).first().size)
+
+            assertTrue(repository.addTargetToSession(sessionId, romans85, role = "comparison"))
+            assertFalse("Adding the same target twice must be idempotent", repository.addTargetToSession(sessionId, romans85))
+            repository.setCurrentTarget(sessionId, romans85)
+            val session = repository.sessionsFlow().first().single()
+            assertEquals("Romans 8:5", session.currentReference)
+            assertEquals(2, session.targetCount)
+
+            repository.saveReadingPosition(
+                "verset.edition.kjv-bundled", john316, "chapter", 128f
+            )
+            repository.saveReadingPosition(
+                "verset.edition.kjv-bundled", romans85, "continuous", 512f, sessionId
+            )
+            val secondSessionId = repository.createSession("Separate study", romans85)
+            repository.saveReadingPosition(
+                "verset.edition.kjv-bundled", romans85, "chapter", 256f, secondSessionId
+            )
+            assertEquals(128f, repository.readingPositionFlow("verset.edition.kjv-bundled").first()!!.scrollOffset, 0f)
+            assertEquals(512f, repository.readingPositionFlow("verset.edition.kjv-bundled", sessionId).first()!!.scrollOffset, 0f)
+            assertEquals(256f, repository.readingPositionFlow("verset.edition.kjv-bundled", secondSessionId).first()!!.scrollOffset, 0f)
+
+            repository.pauseSession(sessionId)
+            assertEquals("paused", repository.sessionsFlow().first().single().status)
+            repository.resumeSession(sessionId)
+            assertEquals("active", repository.sessionsFlow().first().single().status)
+
+            repository.removeTargetFromSession(sessionId, romans85.targetKey)
+            assertEquals(null, repository.sessionsFlow().first().single().currentReference)
+            assertEquals(1, repository.sessionTargetsFlow(sessionId).first().size)
+
+            repository.deleteSession(sessionId)
+            assertEquals(
+                "Deleting one session must not affect another session's reading state",
+                256f,
+                repository.readingPositionFlow("verset.edition.kjv-bundled", secondSessionId).first()!!.scrollOffset,
+                0f
+            )
+            assertEquals(1, repository.sessionsFlow().first().size)
+            assertEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled", sessionId).first())
+            assertNotEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled").first())
+            repository.deleteSession(secondSessionId)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun invalidHighlightsAndEmptyNotesAreRejected() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
