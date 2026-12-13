@@ -59,7 +59,6 @@ fun ExploreScreen(
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Text("Explore Scripture", style = MaterialTheme.typography.headlineSmall)
             Text(
                 "Browse the canon. Passage relationships will appear here as verified study resources are installed.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -193,7 +192,6 @@ fun LibraryScreen(
     var collectionName by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
-        Text("Library", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(20.dp))
         TabRow(selectedTabIndex = selectedTab) {
             listOf("Bookmarks", "Highlights", "Collections").forEachIndexed { index, label ->
                 Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
@@ -291,7 +289,6 @@ fun MyStudyScreen(repository: StudyRepository) {
     var noteBody by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
-        Text("My Study", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(20.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
