@@ -313,6 +313,24 @@ interface ProvenanceDao {
 }
 
 @Dao
+interface ResourceGraphDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNodes(nodes: List<ResourceNodeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertEdges(edges: List<RelationshipEdgeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertEvidence(evidence: List<RelationshipEvidenceEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAlignmentGroup(group: PassageAlignmentGroupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAlignmentMembers(members: List<PassageAlignmentMemberEntity>)
+}
+
+@Dao
 interface SurfaceTermDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTerms(terms: List<SurfaceTermEntity>)

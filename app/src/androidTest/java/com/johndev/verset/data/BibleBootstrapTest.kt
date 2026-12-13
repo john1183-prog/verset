@@ -1,0 +1,185 @@
+package com.johndev.verset.data
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.johndev.verset.VersetApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class BibleBootstrapTest {
+    @Test
+    fun bundledKjvImportsCompletelyAndSupportsFtsSearch() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation()
+            .targetContext.applicationContext as VersetApp
+
+        // The application starts the actual bundled-resource installation at process launch.
+        withTimeout(180_000) {
+            BibleLoadState.isLoading.first { isLoading -> !isLoading }
+        }
+
+        val database = app.db
+        val release = database.resourceDao().activeRelease(BibleResourceIds.KJV_RESOURCE)
+        assertNotNull("A verified KJV release must be active after bootstrap", release)
+        val activeRelease = requireNotNull(release)
+
+        val books = database.bookDao().booksForCanonOnce()
+        assertEquals("The KJV canon should contain 66 books", 66, books.size)
+        assertEquals("Genesis", books.first().name)
+        assertEquals("Revelation", books.last().name)
+
+        val verseCount = database.verseDao().countForRelease(activeRelease.releaseId)
+        assertTrue("The KJV import appears incomplete: $verseCount verses", verseCount > 30_000)
+
+        val john316 = database.verseDao().byReference(bookIndex = 42, chapter = 3, verse = 16)
+        assertNotNull("John 3:16 should resolve through its edition-scoped passage anchor", john316)
+        assertTrue(requireNotNull(john316).text.startsWith("For God so loved the world"))
+
+        val searchCount = database.verseDao().countSearch("God AND world", bookIndex = null)
+        val searchPage = database.verseDao().search("God AND world", bookIndex = null, limit = 10, offset = 0)
+        assertTrue("FTS should find verses containing both terms", searchCount > 0)
+        assertTrue(searchPage.isNotEmpty())
+
+        assertTrue(
+            "The word dictionary should contain terms from the active KJV release",
+            database.surfaceTermDao().contains(BibleResourceIds.KJV_RESOURCE, "begotten")
+        )
+        val typoResult = com.johndev.verset.repository.BibleRepository(database)
+            .searchVerses("begotton")
+        assertTrue("A one-letter typo should produce a corrected result", typoResult.totalCount > 0)
+        assertTrue(typoResult.correctedWords.containsKey("begotton"))
+
+        val countBeforeSecondBootstrap = verseCount
+        BibleLoader.loadIfNeeded(app, database, Prefs(app))
+        val countAfterSecondBootstrap = database.verseDao().countForRelease(activeRelease.releaseId)
+        assertEquals("A second bootstrap must not duplicate the active Bible", countBeforeSecondBootstrap, countAfterSecondBootstrap)
+    }
+
+    @Test
+    fun removingResourceReleaseRemovesItsGraphAndSearchDataButKeepsPersonalData() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val now = System.currentTimeMillis()
+            database.resourceDao().insertResource(
+                ResourceEntity("test-resource", "bible", "Test resource")
+            )
+            database.resourceDao().insertRelease(
+                ResourceReleaseEntity(
+                    releaseId = "test-release",
+                    resourceId = "test-resource",
+                    version = "test-1",
+                    installedAt = now
+                )
+            )
+            database.provenanceDao().insertSource(
+                ProvenanceSourceEntity(
+                    sourceId = "test-source",
+                    sourceKey = "test-source",
+                    name = "Test source"
+                )
+            )
+            database.provenanceDao().insertRecord(
+                ProvenanceRecordEntity(
+                    provenanceRecordId = "test-provenance",
+                    sourceId = "test-source",
+                    resourceReleaseId = "test-release",
+                    sourceRecordLocator = "record:1",
+                    provenanceClass = "source_record"
+                )
+            )
+            database.resourceGraphDao().insertNodes(
+                listOf(
+                    ResourceNodeEntity("node:a", "test-release", "topic", "a", "Topic A"),
+                    ResourceNodeEntity("node:b", "test-release", "topic", "b", "Topic B")
+                )
+            )
+            database.resourceGraphDao().insertEdges(
+                listOf(
+                    RelationshipEdgeEntity(
+                        relationshipId = "edge:ab",
+                        sourceNodeKey = "node:a",
+                        targetNodeKey = "node:b",
+                        relationshipType = "shared_topic",
+                        directionality = "symmetric",
+                        provenanceRecordId = "test-provenance"
+                    )
+                )
+            )
+            database.resourceGraphDao().insertEvidence(
+                listOf(
+                    RelationshipEvidenceEntity(
+                        relationshipId = "edge:ab",
+                        evidenceNodeKey = "node:a",
+                        provenanceRecordId = "test-provenance"
+                    )
+                )
+            )
+            database.surfaceTermDao().insertTerms(
+                listOf(
+                    SurfaceTermEntity(
+                        resourceReleaseId = "test-release",
+                        token = "scripture",
+                        tokenLength = 9,
+                        initial = "s"
+                    )
+                )
+            )
+
+            val targetId = database.studyTargetDao().insert(
+                StudyTargetEntity(
+                    targetKey = "passage:stable:test",
+                    targetType = "passage",
+                    referenceSnapshot = "John 3:16",
+                    textSnapshot = "Personal snapshot",
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            database.studyNoteDao().insert(
+                StudyNoteEntity("personal-note", "My note", "Keep this note", now, now)
+            )
+            database.studyNoteDao().linkTarget(NoteTargetEntity("personal-note", targetId))
+
+            val foreignKeys = database.openHelper.readableDatabase
+                .query("PRAGMA foreign_keys").use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    cursor.getInt(0)
+                }
+            assertEquals("SQLite foreign-key enforcement must be on", 1, foreignKeys)
+
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM resource_releases WHERE releaseId = ?",
+                arrayOf("test-release")
+            )
+
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM surface_terms"))
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM provenance_records"))
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM resource_nodes"))
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM relationship_edges"))
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM relationship_evidence"))
+
+            assertEquals(1L, scalar(database, "SELECT COUNT(*) FROM study_targets"))
+            assertEquals(1L, scalar(database, "SELECT COUNT(*) FROM study_notes"))
+            assertEquals(1L, scalar(database, "SELECT COUNT(*) FROM note_targets"))
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun scalar(database: AppDatabase, sql: String): Long =
+        database.openHelper.readableDatabase.query(sql).use { cursor ->
+            check(cursor.moveToFirst())
+            cursor.getLong(0)
+        }
+}
