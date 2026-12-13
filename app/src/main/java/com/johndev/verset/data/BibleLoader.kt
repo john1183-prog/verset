@@ -48,7 +48,7 @@ object BibleLoader {
             val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
 
             val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
-            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId)) return
+            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId, releaseHash)) return
             if (activeRelease?.releaseId == releaseId) {
                 // A matching hash does not excuse damaged local rows. Remove the
                 // incomplete release so the transaction below can rebuild it.
@@ -58,7 +58,7 @@ object BibleLoader {
             // Reuse an already verified release only after checking its complete corpus.
             val existingRelease = db.resourceDao().releaseById(releaseId)
             if (existingRelease != null) {
-                if (existingRelease.isVerified && isReleaseContentComplete(db, releaseId)) {
+                if (existingRelease.isVerified && isReleaseContentComplete(db, releaseId, releaseHash)) {
                     db.withTransaction {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
@@ -310,13 +310,21 @@ object BibleLoader {
         }
     }
 
-    private suspend fun isReleaseContentComplete(db: AppDatabase, releaseId: String): Boolean {
+    private suspend fun isReleaseContentComplete(
+        db: AppDatabase,
+        releaseId: String,
+        expectedPayloadSha256: String
+    ): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
         val expectedContentHash = release.contentSha256 ?: return false
         val actualContentHash = contentSha256ForRelease(db, releaseId) ?: return false
         return release.isVerified &&
+            release.resourceId == RESOURCE_ID &&
+            release.releaseId == "verset.kjv.bundle.${expectedPayloadSha256.take(24)}" &&
+            release.version == "bundle-sha256-$expectedPayloadSha256" &&
             release.sourceRevision == SOURCE_REVISION &&
-            release.payloadSha256?.matches(Regex("^[0-9a-f]{64}$")) == true &&
+            release.payloadSha256 == expectedPayloadSha256 &&
+            expectedPayloadSha256.matches(Regex("^[0-9a-f]{64}$")) &&
             expectedContentHash.matches(Regex("^[0-9a-f]{64}$")) &&
             actualContentHash == expectedContentHash &&
             db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
@@ -334,7 +342,9 @@ object BibleLoader {
         val digest = MessageDigest.getInstance("SHA-256")
         val cursor = db.openHelper.readableDatabase.query(
             """
-            SELECT tu.sequence, tu.stableUnitKey, tu.text, pa.stableKey, tu.unitType
+            SELECT tu.sequence, tu.stableUnitKey, tu.text, pa.stableKey, tu.unitType,
+                   pa.editionId, pa.referenceSchemeId, pa.bookKey, pa.bookOrder,
+                   pa.chapterLabel, pa.startVerseLabel
             FROM text_units tu
             INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
             WHERE tu.resourceReleaseId = ?
@@ -350,7 +360,20 @@ object BibleLoader {
                 val text = it.getString(2)
                 val passageStableKey = it.getString(3)
                 val unitType = it.getString(4)
+                val editionId = it.getString(5)
+                val referenceSchemeId = it.getString(6)
+                val bookKey = it.getString(7)
+                val bookOrder = it.getInt(8)
+                val chapter = it.getString(9).toIntOrNull() ?: return null
+                val verse = it.getString(10).toIntOrNull() ?: return null
                 if (sequence != expectedSequence || unitType != "verse") return null
+                if (editionId != EDITION_ID || referenceSchemeId != SCHEME_ID) return null
+                val expectedBookOrder = bookKeys.indexOf(bookKey)
+                if (expectedBookOrder < 0 || bookOrder != expectedBookOrder) return null
+                if (chapter <= 0 || verse <= 0) return null
+                val expectedPassageKey =
+                    "$EDITION_ID:$SCHEME_ID:$bookKey:$chapter:$verse"
+                if (passageStableKey != expectedPassageKey) return null
                 if (stableUnitKey != "$releaseId:$passageStableKey") return null
                 updateDigestField(digest, passageStableKey)
                 updateDigestField(digest, text)
