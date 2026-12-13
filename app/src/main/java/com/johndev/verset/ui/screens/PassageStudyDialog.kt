@@ -43,6 +43,8 @@ fun PassageStudyDialog(
     var collectionName by remember { mutableStateOf("") }
     var sessionTitle by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var noteTitle by remember { mutableStateOf("") }
+    var noteBody by remember { mutableStateOf("") }
 
     val isBookmarked = bookmarks.any { it.targetKey == target.targetKey }
     val openSessions = sessions.filter { it.status == "active" || it.status == "paused" }
@@ -63,17 +65,53 @@ fun PassageStudyDialog(
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
 
+                Text("Passage note", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = noteTitle,
+                    onValueChange = { noteTitle = it },
+                    label = { Text("Note title (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = noteBody,
+                    onValueChange = { noteBody = it },
+                    label = { Text("Write a note about this passage") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    enabled = noteTitle.isNotBlank() || noteBody.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                repository.createNote(target, title = noteTitle, body = noteBody)
+                                feedback = "Note saved and linked to ${verse.book} ${verse.chapter}:${verse.verse}."
+                                noteTitle = ""
+                                noteBody = ""
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                feedback = failure.message ?: "Could not save passage note."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Save passage note") }
+
+
                 Text("Bookmark", style = MaterialTheme.typography.titleSmall)
                 TextButton(
                     onClick = {
                         scope.launch {
-                            runCatching {
+                            try {
                                 if (isBookmarked) repository.removeBookmark(target.targetKey)
                                 else repository.addBookmark(target, "Saved passage")
-                            }.onSuccess {
                                 feedback = if (isBookmarked) "Bookmark removed." else "Passage bookmarked."
-                            }.onFailure {
-                                feedback = it.message ?: "Could not update bookmark."
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                feedback = failure.message ?: "Could not update bookmark."
                             }
                         }
                     }
@@ -89,12 +127,13 @@ fun PassageStudyDialog(
                         TextButton(
                             onClick = {
                                 scope.launch {
-                                    runCatching {
+                                    try {
                                         repository.addToCollection(collection.collectionId, target)
-                                    }.onSuccess {
                                         feedback = "Added to ${collection.name}."
-                                    }.onFailure {
-                                        feedback = it.message ?: "Could not update collection."
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        feedback = failure.message ?: "Could not update collection."
                                     }
                                 }
                             },
@@ -116,14 +155,15 @@ fun PassageStudyDialog(
                     onClick = {
                         val name = collectionName.trim()
                         scope.launch {
-                            runCatching {
+                            try {
                                 val collectionId = repository.createCollection(name)
                                 repository.addToCollection(collectionId, target)
-                            }.onSuccess {
                                 feedback = "Passage added to $name."
                                 collectionName = ""
-                            }.onFailure {
-                                feedback = it.message ?: "Could not create collection."
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                feedback = failure.message ?: "Could not create collection."
                             }
                         }
                     }
@@ -137,12 +177,13 @@ fun PassageStudyDialog(
                         TextButton(
                             onClick = {
                                 scope.launch {
-                                    runCatching {
-                                        repository.addTargetToSession(session.sessionId, target)
-                                    }.onSuccess {
-                                        feedback = if (it) "Added to ${session.title}." else "Passage is already in ${session.title}."
-                                    }.onFailure {
-                                        feedback = it.message ?: "Could not update study session."
+                                    try {
+                                        val added = repository.addTargetToSession(session.sessionId, target)
+                                        feedback = if (added) "Added to ${session.title}." else "Passage is already in ${session.title}."
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        feedback = failure.message ?: "Could not update study session."
                                     }
                                 }
                             },
@@ -162,16 +203,17 @@ fun PassageStudyDialog(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            runCatching {
+                            try {
                                 repository.createSession(
                                     title = sessionTitle.trim().ifEmpty { "Untitled study" },
                                     initialTarget = target
                                 )
-                            }.onSuccess {
                                 feedback = "New study session created with this passage."
                                 sessionTitle = ""
-                            }.onFailure {
-                                feedback = it.message ?: "Could not create study session."
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                feedback = failure.message ?: "Could not create study session."
                             }
                         }
                     },
