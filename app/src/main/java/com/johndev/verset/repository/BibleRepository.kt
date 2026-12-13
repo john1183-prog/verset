@@ -38,13 +38,16 @@ class BibleRepository(private val db: AppDatabase) {
     suspend fun recordChapterView(bookIndex: Int, book: String, chapter: Int) {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val key = "chapter:${BibleResourceIds.KJV_EDITION}:$bookIndex:$chapter"
+            val bookKey = KJV_BOOK_KEYS.getOrNull(bookIndex)
+                ?: error("Invalid KJV book index: $bookIndex")
+            val key = "chapter:${BibleResourceIds.KJV_EDITION}:$bookKey:$chapter"
             val existing = db.studyTargetDao().byKey(key)
             val targetId = existing?.id ?: db.studyTargetDao().insert(
                 StudyTargetEntity(
                     targetKey = key,
                     targetType = "chapter",
                     referenceSnapshot = "$book $chapter",
+                    bookKey = bookKey,
                     bookIndexSnapshot = bookIndex,
                     bookNameSnapshot = book,
                     chapterLabel = chapter.toString(),
@@ -86,18 +89,91 @@ class BibleRepository(private val db: AppDatabase) {
             .toList()
         if (tokens.isEmpty()) return SearchResult(emptyList(), 0)
 
-        val match = if (quoted) {
-            "\"" + tokens.joinToString(" ") + "\""
-        } else {
-            tokens.joinToString(" AND ")
+        var searchTokens = tokens
+        var match = buildFtsMatch(searchTokens, quoted)
+        var count = db.verseDao().countSearch(match, bookIndex)
+        var corrections: Map<String, String> = emptyMap()
+
+        // Preserve the old typo-help behaviour without loading every verse into RAM.
+        // Suggestions are looked up in the SQL-indexed dictionary built at import time.
+        if (count == 0 && !quoted) {
+            val correctionMap = linkedMapOf<String, String>()
+            for (token in tokens.distinct()) {
+                val suggestion = closestIndexedWord(token)
+                if (suggestion != null) correctionMap[token] = suggestion
+            }
+
+            if (correctionMap.isNotEmpty()) {
+                val corrected = tokens.map { correctionMap[it] ?: it }
+                val correctedMatch = buildFtsMatch(corrected, quoted = false)
+                val correctedCount = db.verseDao().countSearch(correctedMatch, bookIndex)
+                if (correctedCount > 0) {
+                    searchTokens = corrected
+                    match = correctedMatch
+                    count = correctedCount
+                    corrections = correctionMap
+                }
+            }
         }
 
-        val count = db.verseDao().countSearch(match, bookIndex)
-        if (count == 0) return SearchResult(emptyList(), 0)
+        if (count == 0) return SearchResult(emptyList(), 0, corrections)
         val safeLimit = limit.coerceIn(1, 500)
         val safeOffset = offset.coerceAtLeast(0)
         val results = db.verseDao().search(match, bookIndex, safeLimit, safeOffset)
-        return SearchResult(results, count)
+        return SearchResult(results, count, corrections)
+    }
+
+    private fun buildFtsMatch(tokens: List<String>, quoted: Boolean): String =
+        if (quoted) "\"" + tokens.joinToString(" ") + "\""
+        else tokens.joinToString(" AND ")
+
+    private suspend fun closestIndexedWord(word: String): String? {
+        if (word.length < 3 || db.surfaceTermDao().contains(word)) return null
+        val maxDistance = if (word.length <= 4) 1 else 2
+        val candidates = db.surfaceTermDao().candidates(
+            initial = word.first().toString(),
+            wordLength = word.length,
+            minLength = (word.length - maxDistance).coerceAtLeast(2),
+            maxLength = word.length + maxDistance,
+            limit = 512
+        )
+
+        var best: String? = null
+        var bestDistance = maxDistance + 1
+        for (candidate in candidates) {
+            val distance = levenshteinDistance(word, candidate, maxDistance)
+            if (distance < bestDistance) {
+                best = candidate
+                bestDistance = distance
+                if (distance == 1) break
+            }
+        }
+        return best?.takeIf { bestDistance in 1..maxDistance }
+    }
+
+    /** Two-row bounded Levenshtein. Memory is O(min(a.length, b.length)). */
+    private fun levenshteinDistance(a: String, b: String, cutoff: Int): Int {
+        if (kotlin.math.abs(a.length - b.length) > cutoff) return cutoff + 1
+        var previous = IntArray(b.length + 1) { it }
+        var current = IntArray(b.length + 1)
+
+        for (i in 1..a.length) {
+            current[0] = i
+            var rowMinimum = current[0]
+            for (j in 1..b.length) {
+                current[j] = if (a[i - 1] == b[j - 1]) {
+                    previous[j - 1]
+                } else {
+                    1 + minOf(previous[j - 1], previous[j], current[j - 1])
+                }
+                rowMinimum = minOf(rowMinimum, current[j])
+            }
+            if (rowMinimum > cutoff) return cutoff + 1
+            val swap = previous
+            previous = current
+            current = swap
+        }
+        return previous[b.length]
     }
 
     suspend fun getOrCreateTag(name: String, colorHex: String = "#4A6FA5"): Tag {
@@ -192,17 +268,22 @@ class BibleRepository(private val db: AppDatabase) {
             )
 
             if (note.isNotBlank()) {
-                val noteId = UUID.randomUUID().toString()
-                db.studyNoteDao().insert(
-                    StudyNoteEntity(
-                        noteId = noteId,
-                        title = "",
-                        body = note,
-                        createdAt = now,
-                        updatedAt = now
+                val existingNote = db.studyNoteDao().latestForTarget(targetId)
+                if (existingNote != null) {
+                    db.studyNoteDao().update(existingNote.copy(body = note, updatedAt = now))
+                } else {
+                    val noteId = UUID.randomUUID().toString()
+                    db.studyNoteDao().insert(
+                        StudyNoteEntity(
+                            noteId = noteId,
+                            title = "",
+                            body = note,
+                            createdAt = now,
+                            updatedAt = now
+                        )
                     )
-                )
-                db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+                    db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+                }
             }
         }
     }

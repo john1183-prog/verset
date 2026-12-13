@@ -36,6 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun referenceSchemeDao(): ReferenceSchemeDao
     abstract fun editionDao(): EditionDao
     abstract fun provenanceDao(): ProvenanceDao
+    abstract fun surfaceTermDao(): SurfaceTermDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null

@@ -146,6 +146,24 @@ object BibleLoader {
                         )
                     }
                     db.verseDao().insertTextUnits(textUnits)
+
+                    // Maintain a bounded, indexed vocabulary for typo suggestions.
+                    // Only the current batch is materialized, never the full corpus.
+                    val terms = records.asSequence()
+                        .flatMap { row -> Regex("[\\p{L}\\p{N}]+").findAll(row.text) }
+                        .map { it.value.lowercase(Locale.ROOT) }
+                        .filter { it.length >= 2 }
+                        .distinct()
+                        .map { token ->
+                            SurfaceTermEntity(
+                                token = token,
+                                tokenLength = token.length,
+                                initial = token.first().toString()
+                            )
+                        }
+                        .toList()
+                    if (terms.isNotEmpty()) db.surfaceTermDao().insertTerms(terms)
+
                     anchors.clear()
                     records.clear()
                 }
@@ -196,6 +214,9 @@ object BibleLoader {
                 check(actualHash == expectedHash) { "KJV asset changed while importing" }
                 val importedCount = db.verseDao().countForRelease(releaseId)
                 check(importedCount > 0) { "No text units imported" }
+                check(importedCount == sequence) {
+                    "KJV import count mismatch: expected $sequence, found $importedCount"
+                }
 
                 db.resourceDao().deactivateReleases(RESOURCE_ID)
                 db.resourceDao().updateRelease(

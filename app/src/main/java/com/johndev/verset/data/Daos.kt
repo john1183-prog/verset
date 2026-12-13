@@ -311,3 +311,27 @@ interface ProvenanceDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecord(record: ProvenanceRecordEntity)
 }
+
+@Dao
+interface SurfaceTermDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTerms(terms: List<SurfaceTermEntity>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM surface_terms WHERE token = :token)")
+    suspend fun contains(token: String): Boolean
+
+    @Query("""
+        SELECT token FROM surface_terms
+        WHERE tokenLength BETWEEN :minLength AND :maxLength
+        ORDER BY CASE WHEN initial = :initial THEN 0 ELSE 1 END,
+                 ABS(tokenLength - :wordLength), token
+        LIMIT :limit
+    """)
+    suspend fun candidates(
+        initial: String,
+        wordLength: Int,
+        minLength: Int,
+        maxLength: Int,
+        limit: Int
+    ): List<String>
+}

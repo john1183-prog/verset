@@ -154,10 +154,14 @@ data class TextUnitFtsEntity(
     @ColumnInfo(name = "text") val text: String
 )
 
-@Entity(tableName = "surface_terms")
+@Entity(
+    tableName = "surface_terms",
+    indices = [Index("tokenLength"), Index("initial")]
+)
 data class SurfaceTermEntity(
     @PrimaryKey val token: String,
-    val frequency: Int
+    val tokenLength: Int,
+    val initial: String
 )
 
 @Entity(
