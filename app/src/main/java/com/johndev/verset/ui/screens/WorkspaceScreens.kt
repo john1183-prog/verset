@@ -88,12 +88,23 @@ fun ExploreScreen(
             calendar.get(Calendar.YEAR) * 1_000L + calendar.get(Calendar.DAY_OF_YEAR)
         }
     }
-    val picked: VerseTagEntry? = remember(entries, shuffleSeed, todayKey) {
-        if (entries.isEmpty()) {
+    // Tags may eventually be attached to words, topics and other study
+    // targets. The devotional picker must only consider complete Scripture
+    // passage projections.
+    val verseEntries = remember(entries) {
+        entries.filter {
+            it.book.isNotBlank() &&
+                it.chapter > 0 &&
+                it.verse > 0 &&
+                it.verseText.isNotBlank()
+        }
+    }
+    val picked: VerseTagEntry? = remember(verseEntries, shuffleSeed, todayKey) {
+        if (verseEntries.isEmpty()) {
             null
         } else {
             val seed = if (shuffleSeed == 0) todayKey else todayKey * 1_000L + shuffleSeed
-            entries[Random(seed).nextInt(entries.size)]
+            verseEntries[Random(seed).nextInt(verseEntries.size)]
         }
     }
     val pickedTagName = picked?.let { entry -> tags.firstOrNull { it.id == entry.tagId }?.name }
