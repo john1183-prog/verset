@@ -23,6 +23,9 @@ interface ResourceDao {
     suspend fun hasActiveVerifiedRelease(resourceId: String): Boolean
     @Query("UPDATE resource_releases SET isActive = 0 WHERE resourceId = :resourceId")
     suspend fun deactivateReleases(resourceId: String)
+
+    @Query("SELECT * FROM resource_releases WHERE resourceId = :resourceId AND isActive = 1 AND isVerified = 1 LIMIT 1")
+    suspend fun activeRelease(resourceId: String): ResourceReleaseEntity?
 }
 
 @Dao

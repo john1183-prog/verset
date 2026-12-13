@@ -87,8 +87,10 @@ fun SettingsScreen(
         Text("Backup and sync", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Cloud sync is temporarily disabled while Verset's local database is being replaced. " +
-                "This build does not upload or download study records. Reading and local study remain offline.",
+            "Verset's Firestore sync is temporarily disabled while the local database is being replaced. " +
+                "This build will not exchange study records through Verset's own sync. " +
+                "Android device backup remains controlled by your system backup settings. " +
+                "Reading and local study remain offline and do not require an account.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.secondary
         )
