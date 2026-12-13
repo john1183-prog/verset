@@ -344,7 +344,7 @@ interface SurfaceTermDao {
               AND rr.isActive = 1 AND rr.isVerified = 1
         )
     """)
-    suspend fun contains(resourceId: String, token: String)
+    suspend fun contains(resourceId: String, token: String): Boolean
 
     @Query("""
         SELECT st.token FROM surface_terms st

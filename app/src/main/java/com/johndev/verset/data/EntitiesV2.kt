@@ -105,6 +105,7 @@ data class BibleEditionEntity(
     ],
     indices = [
         Index(value = ["stableKey"], unique = true),
+        Index("referenceSchemeId"),
         Index(value = ["editionId", "referenceSchemeId", "bookKey", "chapterLabel", "startVerseLabel"])
     ]
 )
