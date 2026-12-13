@@ -60,6 +60,7 @@ fun ReaderScreen(
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
     jumpVerse: Int? = null,
+    onOpenGlobalSearch: () -> Unit = {},
     onJumpConsumed: () -> Unit = {}
 ) {
     val books by repository.booksFlow().collectAsState(initial = emptyList())
@@ -290,8 +291,8 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showSearch = true }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                    IconButton(onClick = onOpenGlobalSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                     }
                 }
             )
