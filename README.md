@@ -20,7 +20,7 @@ The reader remains usable without an account or network connection. The database
 
 ## Database v2
 
-The redesign replaces the old Room v3 model with a clean-start database named `verset-v2.db`, using Room schema version 1.
+The redesign replaces the old Room v3 model with a clean-start database named `verset-v2.db`. Its current Room schema is version 2; the initial v1 schema was extended by a tested v1→v2 migration that adds a nullable persisted-content digest to resource releases.
 
 The new model separates two domains:
 
