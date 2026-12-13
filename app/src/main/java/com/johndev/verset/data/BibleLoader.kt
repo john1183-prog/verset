@@ -18,6 +18,9 @@ object BibleLoader {
     private const val EDITION_ID = BibleResourceIds.KJV_EDITION
     private const val SCHEME_ID = BibleResourceIds.KJV_REFERENCE_SCHEME
     private const val CANON_ID = BibleResourceIds.KJV_CANON_PROFILE
+    private const val SOURCE_REVISION = "a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9"
+    private const val SOURCE_COMMIT_URL = "https://github.com/aruljohn/Bible-kjv/tree/a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9"
+    private const val SOURCE_LICENSE_URL = "https://github.com/aruljohn/Bible-kjv/blob/a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9/LICENSE"
     private const val BATCH_SIZE = 300
     private const val EXPECTED_KJV_VERSES = 31_102
     private const val EXPECTED_KJV_CHAPTERS = 1_189
@@ -87,20 +90,23 @@ object BibleLoader {
             }
 
             db.withTransaction {
-                db.resourceDao().insertResource(
-                    ResourceEntity(
-                        resourceId = RESOURCE_ID,
-                        resourceType = "bible",
-                        name = "Bundled King James Version dataset",
-                        sourceUrl = "https://github.com/aruljohn/Bible-kjv",
-                        licenseId = null,
-                        licenseUrl = null,
-                        attribution = "Source named by the original Verset README; the exact upstream revision and licence for these bundled bytes have not been verified."
-                    )
+                val resource = ResourceEntity(
+                    resourceId = RESOURCE_ID,
+                    resourceType = "bible",
+                    name = "Bundled King James Version dataset",
+                    sourceUrl = SOURCE_COMMIT_URL,
+                    licenseId = "MIT",
+                    licenseUrl = SOURCE_LICENSE_URL,
+                    attribution = "Structured JSON dataset from Arul John at $SOURCE_REVISION; MIT notice retained. Rights in the underlying Authorized Version remain territory-dependent."
                 )
+                db.resourceDao().insertResource(resource)
+                db.resourceDao().updateResource(resource)
                 db.resourceDao().insertRelease(
                     ResourceReleaseEntity(
-                        releaseId, RESOURCE_ID, "bundle-sha256-$releaseHash",
+                        releaseId = releaseId,
+                        resourceId = RESOURCE_ID,
+                        version = "bundle-sha256-$releaseHash",
+                        sourceRevision = SOURCE_REVISION,
                         payloadSha256 = releaseHash,
                         installedAt = System.currentTimeMillis()
                     )
@@ -109,7 +115,7 @@ object BibleLoader {
                     ReferenceSchemeEntity(
                         SCHEME_ID,
                         "Bundled KJV native verse labels",
-                        "Reference labels supplied by the bundled JSON asset; upstream revision is not pinned."
+                        "Native verse labels verified against all 66 upstream book files at source commit $SOURCE_REVISION."
                     )
                 )
                 db.bookDao().insertCanonProfile(
@@ -125,25 +131,27 @@ object BibleLoader {
                         SCHEME_ID, CANON_ID, null
                     )
                 )
-                db.provenanceDao().insertSource(
-                    ProvenanceSourceEntity(
-                        BibleResourceIds.KJV_PROVENANCE_SOURCE,
-                        "aruljohn-bible-kjv",
-                        "aruljohn/Bible-kjv (source named in original Verset README)",
-                        "Arul John",
-                        "https://github.com/aruljohn/Bible-kjv",
-                        null,
-                        "Exact upstream source revision and licence used to create this bundled asset have not been verified."
-                    )
+                val provenanceSource = ProvenanceSourceEntity(
+                    sourceId = BibleResourceIds.KJV_PROVENANCE_SOURCE,
+                    sourceKey = "aruljohn-bible-kjv@$SOURCE_REVISION",
+                    name = "Arul John KJV JSON dataset",
+                    publisher = "Arul John",
+                    sourceUrl = SOURCE_COMMIT_URL,
+                    licenseId = "MIT",
+                    attribution = "Copyright (c) 2019 Arul John. MIT License notice is packaged with the app."
                 )
+                db.provenanceDao().insertSource(provenanceSource)
+                db.provenanceDao().updateSource(provenanceSource)
                 db.provenanceDao().insertRecord(
                     ProvenanceRecordEntity(
-                        "$releaseId:asset",
-                        BibleResourceIds.KJV_PROVENANCE_SOURCE,
-                        releaseId,
-                        "app/src/main/assets/kjv_verses.json",
-                        "bundled_source_dataset",
-                        limitations = "Source repo is named by README; exact upstream commit/release was not recorded."
+                        provenanceRecordId = "$releaseId:asset",
+                        sourceId = BibleResourceIds.KJV_PROVENANCE_SOURCE,
+                        resourceReleaseId = releaseId,
+                        sourceRecordLocator = "commit:$SOURCE_REVISION (Books.json and 66 per-book JSON files)",
+                        provenanceClass = "upstream_source_dataset_derivation",
+                        derivationMethod = "flatten-book-chapter-verse-json",
+                        derivationVersion = "1",
+                        limitations = "All 31,102 bundled verse records were compared exactly with the pinned source. Underlying Authorized Version distribution rights remain territory-dependent."
                     )
                 )
 
@@ -268,7 +276,10 @@ object BibleLoader {
                 db.resourceDao().deactivateReleases(RESOURCE_ID)
                 db.resourceDao().updateRelease(
                     ResourceReleaseEntity(
-                        releaseId, RESOURCE_ID, "bundle-sha256-$releaseHash",
+                        releaseId = releaseId,
+                        resourceId = RESOURCE_ID,
+                        version = "bundle-sha256-$releaseHash",
+                        sourceRevision = SOURCE_REVISION,
                         payloadSha256 = releaseHash,
                         installedAt = System.currentTimeMillis(),
                         isVerified = true,
@@ -288,6 +299,7 @@ object BibleLoader {
     private suspend fun isReleaseContentComplete(db: AppDatabase, releaseId: String): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
         return release.isVerified &&
+            release.sourceRevision == SOURCE_REVISION &&
             db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
             db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
             db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&

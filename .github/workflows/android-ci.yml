@@ -25,6 +25,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Checkout pinned KJV source for verification
+        uses: actions/checkout@v4
+        with:
+          repository: aruljohn/Bible-kjv
+          ref: a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9
+          path: .ci/kjv-source
+          persist-credentials: false
+
+      - name: Verify KJV source fidelity
+        run: |
+          python3 -m unittest discover -s tools -p 'test_*.py'
+          python3 tools/verify_kjv_assets.py --source-root .ci/kjv-source --assets-root app/src/main/assets
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 

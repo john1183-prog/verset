@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.Flow
 interface ResourceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertResource(resource: ResourceEntity)
+    @Update
+    suspend fun updateResource(resource: ResourceEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRelease(release: ResourceReleaseEntity)
     @Query("SELECT * FROM resource_releases WHERE releaseId = :releaseId LIMIT 1")
@@ -723,6 +725,8 @@ interface EditionDao {
 interface ProvenanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSource(source: ProvenanceSourceEntity)
+    @Update
+    suspend fun updateSource(source: ProvenanceSourceEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecord(record: ProvenanceRecordEntity)
 }
