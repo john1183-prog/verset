@@ -421,6 +421,9 @@ interface ReadingPositionDao {
 
     @Query("DELETE FROM reading_positions WHERE editionId = :editionId AND scopeKey = :scopeKey")
     suspend fun delete(editionId: String, scopeKey: String)
+
+    @Query("DELETE FROM reading_positions WHERE sessionId = :sessionId AND targetId = :targetId")
+    suspend fun deleteForSessionTarget(sessionId: String, targetId: Long)
 }
 
 data class StudySessionView(
@@ -555,8 +558,8 @@ interface StudyCollectionDao {
     @Query("SELECT * FROM study_collections WHERE collectionId = :collectionId LIMIT 1")
     suspend fun byId(collectionId: String): StudyCollectionEntity?
 
-    @Query("SELECT * FROM study_collections WHERE name = :name COLLATE NOCASE LIMIT 1")
-    suspend fun byName(name: String): StudyCollectionEntity?
+    @Query("SELECT * FROM study_collections WHERE normalizedName = :normalizedName LIMIT 1")
+    suspend fun byNormalizedName(normalizedName: String): StudyCollectionEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addItem(item: CollectionItemEntity): Long

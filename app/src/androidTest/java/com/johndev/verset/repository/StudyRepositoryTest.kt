@@ -66,11 +66,19 @@ class StudyRepositoryTest {
 
             val collectionId = repository.createCollection("Promises", "Passages to revisit")
             assertEquals(collectionId, repository.createCollection(" promises "))
+            val otherCollectionId = repository.createCollection("Other")
+            assertTrue(
+                "Collection names must be unique regardless of letter case",
+                runCatching {
+                    repository.renameCollection(otherCollectionId, "pRoMiSeS", null)
+                }.isFailure
+            )
+            repository.renameCollection(otherCollectionId, "Other Study", null)
             repository.addToCollection(collectionId, john316)
             repository.addToCollection(collectionId, romans58)
             repository.addToCollection(collectionId, john316)
             assertEquals(2, repository.collectionItemsFlow(collectionId).first().size)
-            assertEquals(2, repository.collectionsFlow().first().single().itemCount)
+            assertEquals(2, repository.collectionsFlow().first().single { it.collectionId == collectionId }.itemCount)
 
             val relationshipId = repository.relate(john316, romans58, "thematic link", "Compare the context.")
             assertEquals(relationshipId, repository.relate(john316, romans58, "thematic link"))
@@ -135,6 +143,46 @@ class StudyRepositoryTest {
     }
 
     @Test
+    fun standaloneNotesAndStableTargetIdentityAreSupported() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val noteId = repository.createNote(title = "General study", body = "A note not tied to one passage.")
+            val view = repository.notesFlow().first().single()
+            assertEquals(noteId, view.noteId)
+            assertEquals(0, view.targetCount)
+            assertTrue(repository.noteTargetsFlow(noteId).first().isEmpty())
+
+            val original = StudyTargetInput(
+                "identity:stable", "passage", "John 3:16",
+                editionId = "edition-one",
+                referenceSchemeId = "scheme-one"
+            )
+            repository.addBookmark(original)
+            val conflictingType = original.copy(targetType = "topic")
+            assertTrue(
+                "A stable target key cannot be silently reused for another object type",
+                runCatching { repository.addBookmark(conflictingType) }.isFailure
+            )
+            val conflictingEdition = original.copy(editionId = "other-edition")
+            assertTrue(
+                "A stable target key cannot be reused across Bible editions",
+                runCatching { repository.addBookmark(conflictingEdition) }.isFailure
+            )
+            val conflictingScheme = original.copy(referenceSchemeId = "scheme-two")
+            assertTrue(
+                "A stable target key cannot be reused across reference schemes",
+                runCatching { repository.addBookmark(conflictingScheme) }.isFailure
+            )
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun sessionsAndReadingPositionsAreScopedAndRestorable() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
@@ -157,10 +205,8 @@ class StudyRepositoryTest {
 
             assertTrue(repository.addTargetToSession(sessionId, romans85, role = "comparison"))
             assertFalse("Adding the same target twice must be idempotent", repository.addTargetToSession(sessionId, romans85))
-            repository.setCurrentTarget(sessionId, romans85)
-            val session = repository.sessionsFlow().first().single()
-            assertEquals("Romans 8:5", session.currentReference)
-            assertEquals(2, session.targetCount)
+            val sessionBeforePosition = repository.sessionsFlow().first().single()
+            assertEquals("John 3:16", sessionBeforePosition.currentReference)
 
             repository.saveReadingPosition(
                 "verset.edition.kjv-bundled", john316, "chapter", 128f
@@ -168,6 +214,9 @@ class StudyRepositoryTest {
             repository.saveReadingPosition(
                 "verset.edition.kjv-bundled", romans85, "continuous", 512f, sessionId
             )
+            val session = repository.sessionsFlow().first().single()
+            assertEquals("Romans 8:5", session.currentReference)
+            assertEquals(2, session.targetCount)
             val secondSessionId = repository.createSession("Separate study", romans85)
             repository.saveReadingPosition(
                 "verset.edition.kjv-bundled", romans85, "chapter", 256f, secondSessionId
@@ -177,13 +226,23 @@ class StudyRepositoryTest {
             assertEquals(256f, repository.readingPositionFlow("verset.edition.kjv-bundled", secondSessionId).first()!!.scrollOffset, 0f)
 
             repository.pauseSession(sessionId)
-            assertEquals("paused", repository.sessionsFlow().first().single().status)
+            assertEquals(
+                "paused",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.status
+            )
             repository.resumeSession(sessionId)
-            assertEquals("active", repository.sessionsFlow().first().single().status)
+            assertEquals(
+                "active",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.status
+            )
 
             repository.removeTargetFromSession(sessionId, romans85.targetKey)
-            assertEquals(null, repository.sessionsFlow().first().single().currentReference)
+            assertEquals(
+                null,
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
             assertEquals(1, repository.sessionTargetsFlow(sessionId).first().size)
+            assertEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled", sessionId).first())
 
             repository.deleteSession(sessionId)
             assertEquals(
@@ -196,6 +255,7 @@ class StudyRepositoryTest {
             assertEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled", sessionId).first())
             assertNotEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled").first())
             repository.deleteSession(secondSessionId)
+            assertTrue(repository.sessionsFlow().first().isEmpty())
         } finally {
             database.close()
         }

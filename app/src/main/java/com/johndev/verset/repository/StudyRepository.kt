@@ -66,7 +66,11 @@ class StudyRepository(private val db: AppDatabase) {
             if (sessionId != null) {
                 check(db.studySessionDao().byId(sessionId) != null) { "Study session does not exist." }
             }
-            val targetId = ensureTarget(target, now)
+            val targetId = if (sessionId == null) {
+                ensureTarget(target, now)
+            } else {
+                setCurrentTargetInsideTransaction(sessionId, target, now)
+            }
             db.readingPositionDao().upsert(
                 ReadingPositionEntity(
                     editionId = editionId,
@@ -110,19 +114,24 @@ class StudyRepository(private val db: AppDatabase) {
         val cleanRole = role.trim().lowercase(Locale.ROOT)
         require(cleanRole.isNotBlank()) { "Session target role cannot be empty." }
         return db.withTransaction {
-            check(db.studySessionDao().byId(sessionId) != null) { "Study session does not exist." }
+            val session = db.studySessionDao().byId(sessionId)
+                ?: error("Study session does not exist.")
             val now = System.currentTimeMillis()
             val targetId = ensureTarget(target, now)
             if (db.studySessionDao().targetById(sessionId, targetId) != null) {
                 return@withTransaction false
             }
-            db.studySessionDao().addTarget(
+            val inserted = db.studySessionDao().addTarget(
                 SessionTargetEntity(
                     sessionId, targetId, cleanRole,
                     db.studySessionDao().nextPosition(sessionId),
                     note?.trim()?.takeIf { it.isNotEmpty() }
                 )
             ) > 0
+            if (inserted) {
+                db.studySessionDao().update(session.copy(updatedAt = now))
+            }
+            inserted
         }
     }
 
@@ -136,7 +145,8 @@ class StudyRepository(private val db: AppDatabase) {
         val normalized = status.trim().lowercase(Locale.ROOT)
         require(normalized in SESSION_STATUSES) { "Unsupported study-session status." }
         db.withTransaction {
-            val current = db.studySessionDao().byId(sessionId) ?: return@withTransaction
+            val current = db.studySessionDao().byId(sessionId)
+                ?: error("Study session does not exist.")
             db.studySessionDao().update(current.copy(status = normalized, updatedAt = System.currentTimeMillis()))
         }
     }
@@ -151,10 +161,17 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val session = db.studySessionDao().byId(sessionId) ?: return@withTransaction
             val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
-            if (session.currentTargetId == target.id) {
-                db.studySessionDao().update(session.copy(currentTargetId = null, updatedAt = System.currentTimeMillis()))
-            }
+            if (db.studySessionDao().targetById(sessionId, target.id) == null) return@withTransaction
+
+            val now = System.currentTimeMillis()
             db.studySessionDao().removeTarget(sessionId, target.id)
+            db.readingPositionDao().deleteForSessionTarget(sessionId, target.id)
+            db.studySessionDao().update(
+                session.copy(
+                    currentTargetId = if (session.currentTargetId == target.id) null else session.currentTargetId,
+                    updatedAt = now
+                )
+            )
         }
     }
 
@@ -166,7 +183,7 @@ class StudyRepository(private val db: AppDatabase) {
         sessionId: String,
         target: StudyTargetInput,
         now: Long
-    ) {
+    ): Long {
         val session = db.studySessionDao().byId(sessionId)
             ?: error("Study session does not exist.")
         val targetId = ensureTarget(target, now)
@@ -179,6 +196,7 @@ class StudyRepository(private val db: AppDatabase) {
             )
         }
         db.studySessionDao().update(session.copy(currentTargetId = targetId, updatedAt = now))
+        return targetId
     }
 
     private companion object {
@@ -190,6 +208,9 @@ class StudyRepository(private val db: AppDatabase) {
         val READING_MODES = setOf("chapter", "continuous")
     }
 
+    suspend fun createNote(title: String = "", body: String): String =
+        createNote(emptyList(), title, body)
+
     suspend fun createNote(target: StudyTargetInput, title: String = "", body: String): String =
         createNote(listOf(target), title, body)
 
@@ -200,7 +221,6 @@ class StudyRepository(private val db: AppDatabase) {
     ): String {
         require(title.isNotBlank() || body.isNotBlank()) { "A note needs a title or body." }
         val distinctTargets = targets.distinctBy { it.targetKey }
-        require(distinctTargets.isNotEmpty()) { "A note must be linked to at least one study target." }
         val now = System.currentTimeMillis()
         val noteId = UUID.randomUUID().toString()
         db.withTransaction {
@@ -318,13 +338,17 @@ class StudyRepository(private val db: AppDatabase) {
 
     suspend fun createCollection(name: String, description: String? = null): String {
         val normalized = normalizeName(name)
+        val normalizedKey = normalized.lowercase(Locale.ROOT)
         val now = System.currentTimeMillis()
         return db.withTransaction {
-            db.studyCollectionDao().byName(normalized)?.let { return@withTransaction it.collectionId }
+            db.studyCollectionDao().byNormalizedName(normalizedKey)?.let {
+                return@withTransaction it.collectionId
+            }
             val id = UUID.randomUUID().toString()
             db.studyCollectionDao().insert(
                 StudyCollectionEntity(
-                    id, normalized, description?.trim()?.takeIf { it.isNotEmpty() }, now, now
+                    id, normalized, normalizedKey,
+                    description?.trim()?.takeIf { it.isNotEmpty() }, now, now
                 )
             )
             db.studyCollectionDao().byId(id)?.collectionId
@@ -334,11 +358,17 @@ class StudyRepository(private val db: AppDatabase) {
 
     suspend fun renameCollection(collectionId: String, name: String, description: String?) {
         val normalized = normalizeName(name)
+        val normalizedKey = normalized.lowercase(Locale.ROOT)
         db.withTransaction {
             val current = db.studyCollectionDao().byId(collectionId) ?: return@withTransaction
+            val duplicate = db.studyCollectionDao().byNormalizedName(normalizedKey)
+            check(duplicate == null || duplicate.collectionId == collectionId) {
+                "A collection with this name already exists."
+            }
             db.studyCollectionDao().update(
                 current.copy(
                     name = normalized,
+                    normalizedName = normalizedKey,
                     description = description?.trim()?.takeIf { it.isNotEmpty() },
                     updatedAt = System.currentTimeMillis()
                 )
@@ -410,7 +440,24 @@ class StudyRepository(private val db: AppDatabase) {
         require(input.targetKey.isNotBlank()) { "Target key cannot be empty." }
         require(input.targetType.isNotBlank()) { "Target type cannot be empty." }
         require(input.referenceSnapshot.isNotBlank()) { "Target reference cannot be empty." }
-        db.studyTargetDao().byKey(input.targetKey)?.let { return it.id }
+        db.studyTargetDao().byKey(input.targetKey)?.let { existing ->
+            require(existing.targetType == input.targetType) {
+                "Study target key is already used by a different target type."
+            }
+            require(
+                existing.editionId == null || input.editionId == null ||
+                    existing.editionId == input.editionId
+            ) {
+                "Study target key is already used by a different Bible edition."
+            }
+            require(
+                existing.referenceSchemeId == null || input.referenceSchemeId == null ||
+                    existing.referenceSchemeId == input.referenceSchemeId
+            ) {
+                "Study target key is already used by a different reference scheme."
+            }
+            return existing.id
+        }
 
         val inserted = db.studyTargetDao().insert(
             StudyTargetEntity(

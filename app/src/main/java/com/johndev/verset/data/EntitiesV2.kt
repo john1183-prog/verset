@@ -425,10 +425,11 @@ data class HighlightEntity(
     val updatedAt: Long
 )
 
-@Entity(tableName = "study_collections", indices = [Index(value = ["name"], unique = true)])
+@Entity(tableName = "study_collections", indices = [Index(value = ["normalizedName"], unique = true)])
 data class StudyCollectionEntity(
     @PrimaryKey val collectionId: String,
     val name: String,
+    val normalizedName: String,
     val description: String? = null,
     val createdAt: Long,
     val updatedAt: Long
