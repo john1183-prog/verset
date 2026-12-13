@@ -195,7 +195,7 @@ class StudyRepositoryTest {
             assertEquals("read", defaultState?.activeDestination)
             assertEquals("list", defaultState?.exploreView)
             assertFalse(defaultState?.searchOpen ?: true)
-            assertEquals(null, defaultState?.inspectorTargetId)
+            assertEquals(null, defaultState?.inspectorTargetKey)
 
             val selected = StudyTargetInput(
                 "workspace:john316", "passage", "John 3:16", "For God so loved the world"
@@ -243,7 +243,7 @@ class StudyRepositoryTest {
             val cleared = requireNotNull(repository.workspaceStateFlow(sessionId).first())
             assertEquals("my_study", cleared.activeDestination)
             assertFalse(cleared.searchOpen)
-            assertEquals(null, cleared.inspectorTargetId)
+            assertEquals(null, cleared.inspectorTargetKey)
             assertFalse(cleared.inspectorExpanded)
 
             assertTrue(
