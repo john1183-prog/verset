@@ -87,15 +87,12 @@ app/src/main/java/com/johndev/verset/
 
 ## Project status
 
-The v2 database architecture and initial implementation are under active verification. Current CI evidence is recorded in GitHub Actions for the branch. Startup/import correctness, resource lifecycle, search semantics, existing reader/library regressions, memory use, battery use and performance on low-end Android devices remain release gates.
+The v2 database architecture and workspace implementation are under active verification. Current CI evidence is recorded in GitHub Actions for the branch.
+
+The Reader can tag passages and save them to bookmarks, collections and study sessions using stable passage keys. The Library exposes bookmarks, highlights, collections and the established tag browser, including tag editing/merging and export tools. My Study exposes session passage lists and note editing. Old numeric verse values are derived only for temporary compatibility projections; stable passage keys remain the persistent identity.
+
+These additions do not yet constitute a release-ready app. Startup/import correctness, resource lifecycle, search semantics, reader/library regression coverage, backup/restore, memory use, battery use and performance on low-end Android devices remain release gates. Physical-device testing is still outstanding.
 
 ## Licence
 
 The project licence has not yet been specified.
-
-
-Reader-side tag assignments resolve through stable passage target keys rather than the temporary numeric verse UI key. The Library exposes collection contents and removal, and My Study exposes session passage lists and note editing. These additions remain subject to CI and physical-device verification.
-
-The reader's passage study actions also support bookmarking, adding a passage to an existing collection or open study session, and starting a session from the selected passage. Completed sessions are excluded from the add-to-session choices.
-
-Legacy reader/list projections compute their temporary numeric verse key from saved reference snapshots when no old key exists. Persistent tags and personal study records continue to be keyed by stable passage identity.
