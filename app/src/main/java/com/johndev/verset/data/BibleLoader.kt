@@ -19,6 +19,8 @@ object BibleLoader {
     private const val SCHEME_ID = BibleResourceIds.KJV_REFERENCE_SCHEME
     private const val CANON_ID = BibleResourceIds.KJV_CANON_PROFILE
     private const val BATCH_SIZE = 300
+    private const val EXPECTED_KJV_VERSES = 31_102
+    private const val EXPECTED_KJV_CHAPTERS = 1_189
     private val WORD_REGEX = Regex("[\\p{L}\\p{N}]+")
 
     private val bookKeys = listOf(
@@ -49,7 +51,13 @@ object BibleLoader {
             val existingRelease = db.resourceDao().releaseById(releaseId)
             if (existingRelease != null) {
                 val existingCount = db.resourceDao().textUnitCount(releaseId)
-                if (existingRelease.isVerified && existingCount > 0) {
+                if (
+                    existingRelease.isVerified &&
+                    existingCount == EXPECTED_KJV_VERSES &&
+                    db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
+                    db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
+                    db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
+                ) {
                     db.withTransaction {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
@@ -241,10 +249,22 @@ object BibleLoader {
 
                 val actualHash = parserDigest.digest().toHex()
                 check(actualHash == expectedVerseHash) { "KJV asset changed while importing" }
+                check(sequence == EXPECTED_KJV_VERSES) {
+                    "KJV source must contain $EXPECTED_KJV_VERSES verses; found $sequence"
+                }
                 val importedCount = db.verseDao().countForRelease(releaseId)
-                check(importedCount > 0) { "No text units imported" }
-                check(importedCount == sequence) {
-                    "KJV import count mismatch: expected $sequence, found $importedCount"
+                check(importedCount == EXPECTED_KJV_VERSES) {
+                    "KJV import count mismatch: expected $EXPECTED_KJV_VERSES, found $importedCount"
+                }
+                val importedChapters = db.verseDao().chapterCount(EDITION_ID)
+                check(importedChapters == EXPECTED_KJV_CHAPTERS) {
+                    "KJV chapter count mismatch: expected $EXPECTED_KJV_CHAPTERS, found $importedChapters"
+                }
+                check(db.verseDao().malformedChapterCount(EDITION_ID) == 0) {
+                    "KJV chapters must have contiguous verse numbering starting at 1"
+                }
+                check(db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0) {
+                    "KJV book chapter ranges do not match canon metadata"
                 }
 
                 db.resourceDao().deactivateReleases(RESOURCE_ID)

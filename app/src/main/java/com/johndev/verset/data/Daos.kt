@@ -156,6 +156,50 @@ interface VerseDao {
 
     @Query("SELECT COUNT(*) FROM text_units WHERE resourceReleaseId = :releaseId")
     suspend fun countForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT bookKey, chapterLabel
+            FROM passage_anchors
+            WHERE editionId = :editionId
+            GROUP BY bookKey, chapterLabel
+        )
+    """)
+    suspend fun chapterCount(editionId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT bookKey, chapterLabel,
+                   MIN(CAST(startVerseLabel AS INTEGER)) AS firstVerse,
+                   MAX(CAST(startVerseLabel AS INTEGER)) AS lastVerse,
+                   COUNT(*) AS verseRows
+            FROM passage_anchors
+            WHERE editionId = :editionId
+            GROUP BY bookKey, chapterLabel
+            HAVING firstVerse != 1 OR lastVerse != verseRows
+        )
+    """)
+    suspend fun malformedChapterCount(editionId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT b.bookKey, b.chapterCount,
+                   MIN(CAST(pa.chapterLabel AS INTEGER)) AS firstChapter,
+                   MAX(CAST(pa.chapterLabel AS INTEGER)) AS lastChapter,
+                   COUNT(DISTINCT pa.chapterLabel) AS actualChapters
+            FROM canon_profile_books cpb
+            INNER JOIN books b ON b.bookKey = cpb.bookKey
+            LEFT JOIN passage_anchors pa
+              ON pa.bookKey = b.bookKey
+             AND pa.editionId = :editionId
+            WHERE cpb.profileId = :canonProfileId
+            GROUP BY b.bookKey, b.chapterCount
+            HAVING COALESCE(firstChapter, 0) != 1
+                OR COALESCE(lastChapter, 0) != b.chapterCount
+                OR actualChapters != b.chapterCount
+        )
+    """)
+    suspend fun malformedBookChapterCount(editionId: String, canonProfileId: String): Int
 }
 
 @Dao

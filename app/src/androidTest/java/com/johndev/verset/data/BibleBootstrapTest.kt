@@ -45,62 +45,23 @@ class BibleBootstrapTest {
         val verseCount = database.verseDao().countForRelease(activeRelease.releaseId)
         assertEquals("The standard KJV corpus should contain 31,102 verses", 31_102, verseCount)
 
-        val chapterCount = scalar(
-            database,
-            """
-                SELECT COUNT(*) FROM (
-                    SELECT bookKey, chapterLabel
-                    FROM passage_anchors
-                    WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
-                    GROUP BY bookKey, chapterLabel
-                )
-            """.trimIndent()
-        )
-        assertEquals("The 66-book KJV should contain 1,189 chapters", 1_189L, chapterCount)
-
-        val malformedChapters = scalar(
-            database,
-            """
-                SELECT COUNT(*) FROM (
-                    SELECT bookKey, chapterLabel,
-                           MIN(CAST(startVerseLabel AS INTEGER)) AS firstVerse,
-                           MAX(CAST(startVerseLabel AS INTEGER)) AS lastVerse,
-                           COUNT(*) AS verseRows
-                    FROM passage_anchors
-                    WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
-                    GROUP BY bookKey, chapterLabel
-                    HAVING firstVerse != 1 OR lastVerse != verseRows
-                )
-            """.trimIndent()
-        )
-        assertEquals("Every KJV chapter must have contiguous verse numbering from 1", 0L, malformedChapters)
-
-        val wrongBookChapterRanges = scalar(
-            database,
-            """
-                SELECT COUNT(*) FROM (
-                    SELECT b.bookKey,
-                           b.chapterCount,
-                           MIN(CAST(pa.chapterLabel AS INTEGER)) AS firstChapter,
-                           MAX(CAST(pa.chapterLabel AS INTEGER)) AS lastChapter,
-                           COUNT(DISTINCT pa.chapterLabel) AS actualChapters
-                    FROM canon_profile_books cpb
-                    INNER JOIN books b ON b.bookKey = cpb.bookKey
-                    LEFT JOIN passage_anchors pa
-                      ON pa.bookKey = b.bookKey
-                     AND pa.editionId = '${BibleResourceIds.KJV_EDITION}'
-                    WHERE cpb.profileId = '${BibleResourceIds.KJV_CANON_PROFILE}'
-                    GROUP BY b.bookKey, b.chapterCount
-                    HAVING COALESCE(firstChapter, 0) != 1
-                        OR COALESCE(lastChapter, 0) != b.chapterCount
-                        OR actualChapters != b.chapterCount
-                )
-            """.trimIndent()
+        assertEquals(
+            "The standard KJV should contain 1,189 chapters",
+            1_189,
+            database.verseDao().chapterCount(BibleResourceIds.KJV_EDITION)
         )
         assertEquals(
-            "Every book must contain chapter labels from 1 through its declared chapter count",
-            0L,
-            wrongBookChapterRanges
+            "Every KJV chapter must have contiguous verse numbering",
+            0,
+            database.verseDao().malformedChapterCount(BibleResourceIds.KJV_EDITION)
+        )
+        assertEquals(
+            "Every KJV book must span its declared chapter range",
+            0,
+            database.verseDao().malformedBookChapterCount(
+                BibleResourceIds.KJV_EDITION,
+                BibleResourceIds.KJV_CANON_PROFILE
+            )
         )
 
         val genesis11 = database.verseDao().byReference(bookIndex = 0, chapter = 1, verse = 1)
