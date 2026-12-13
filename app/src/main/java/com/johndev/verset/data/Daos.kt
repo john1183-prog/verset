@@ -66,6 +66,8 @@ interface VerseDao {
 
     @Query("SELECT id, stableKey FROM passage_anchors WHERE stableKey IN (:stableKeys)")
     suspend fun passageIdsByStableKeys(stableKeys: List<String>): List<PassageAnchorIdProjection>
+    @Update
+    suspend fun updatePassageAnchors(rows: List<PassageAnchorEntity>)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTextUnits(rows: List<TextUnitEntity>)
 
