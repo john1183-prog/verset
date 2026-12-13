@@ -7,38 +7,17 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [
-        ResourceEntity::class,
-        ResourceReleaseEntity::class,
-        ReferenceSchemeEntity::class,
-        CanonProfileEntity::class,
-        BookEntity::class,
-        BookAliasEntity::class,
-        CanonProfileBookEntity::class,
-        BibleEditionEntity::class,
-        PassageAnchorEntity::class,
-        TextUnitEntity::class,
-        TextUnitFtsEntity::class,
-        SurfaceTermEntity::class,
-        ProvenanceSourceEntity::class,
-        ProvenanceRecordEntity::class,
-        ResourceNodeEntity::class,
-        RelationshipEdgeEntity::class,
-        RelationshipEvidenceEntity::class,
-        PassageAlignmentGroupEntity::class,
-        PassageAlignmentMemberEntity::class,
-        StudyTargetEntity::class,
-        StudyNoteEntity::class,
-        NoteTargetEntity::class,
-        TagEntity::class,
-        TagAssignmentEntity::class,
-        BookmarkEntity::class,
-        HighlightEntity::class,
-        StudyCollectionEntity::class,
-        CollectionItemEntity::class,
-        ReadingEventEntity::class,
-        ReadingPositionEntity::class,
-        StudySessionEntity::class,
-        SessionTargetEntity::class,
+        ResourceEntity::class, ResourceReleaseEntity::class, ReferenceSchemeEntity::class,
+        CanonProfileEntity::class, BookEntity::class, BookAliasEntity::class,
+        CanonProfileBookEntity::class, BibleEditionEntity::class, PassageAnchorEntity::class,
+        TextUnitEntity::class, TextUnitFtsEntity::class, SurfaceTermEntity::class,
+        ProvenanceSourceEntity::class, ProvenanceRecordEntity::class, ResourceNodeEntity::class,
+        RelationshipEdgeEntity::class, RelationshipEvidenceEntity::class,
+        PassageAlignmentGroupEntity::class, PassageAlignmentMemberEntity::class,
+        StudyTargetEntity::class, StudyNoteEntity::class, NoteTargetEntity::class,
+        TagEntity::class, TagAssignmentEntity::class, BookmarkEntity::class, HighlightEntity::class,
+        StudyCollectionEntity::class, CollectionItemEntity::class, ReadingEventEntity::class,
+        ReadingPositionEntity::class, StudySessionEntity::class, SessionTargetEntity::class,
         PersonalRelationshipEntity::class
     ],
     version = 1,
@@ -54,6 +33,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagAssignmentDao(): TagAssignmentDao
     abstract fun entryDao(): VerseTagEntryDao
     abstract fun historyDao(): ReadingHistoryDao
+    abstract fun referenceSchemeDao(): ReferenceSchemeDao
+    abstract fun editionDao(): EditionDao
+    abstract fun provenanceDao(): ProvenanceDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null

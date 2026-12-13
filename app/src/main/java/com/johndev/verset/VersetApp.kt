@@ -5,6 +5,7 @@ import android.util.Log
 import com.johndev.verset.data.AppDatabase
 import com.johndev.verset.data.BibleLoader
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,9 @@ class VersetApp : Application() {
         super.onCreate()
         db = AppDatabase.get(this)
 
+        // Cancel any periodic work scheduled by an older app installation.
+        SyncWorker.cancel(this)
+
         applicationScope.launch {
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db, Prefs(this@VersetApp))
@@ -27,7 +31,5 @@ class VersetApp : Application() {
                 Log.e("VersetApp", "Bible resource initialization failed", error)
             }
         }
-
-        // Legacy Firestore sync is intentionally not scheduled for the v2 schema.
     }
 }
