@@ -25,7 +25,28 @@ data class StudyTargetInput(
     val bookNameSnapshot: String? = null,
     val chapterLabel: String? = null,
     val startVerseLabel: String? = null
-)
+) {
+    companion object {
+        /** Builds a persistent target from a loaded KJV passage without using its temporary numeric UI ID. */
+        fun fromVerse(verse: Verse): StudyTargetInput {
+            require(verse.passageKey.isNotBlank()) {
+                "A passage must have a stable key before it can be saved to personal study."
+            }
+            return StudyTargetInput(
+                targetKey = verse.passageKey,
+                targetType = "passage",
+                referenceSnapshot = "${verse.book} ${verse.chapter}:${verse.verse}",
+                textSnapshot = verse.text,
+                editionId = BibleResourceIds.KJV_EDITION,
+                referenceSchemeId = BibleResourceIds.KJV_REFERENCE_SCHEME,
+                bookIndexSnapshot = verse.bookIndex,
+                bookNameSnapshot = verse.book,
+                chapterLabel = verse.chapter.toString(),
+                startVerseLabel = verse.verse.toString()
+            )
+        }
+    }
+}
 
 /** Complete snapshot. Every update must state which context should be retained or cleared. */
 data class WorkspaceStateInput(
@@ -50,6 +71,54 @@ class StudyRepository(private val db: AppDatabase) {
         db.personalRelationshipDao().allFlow()
 
     fun sessionsFlow(): Flow<List<StudySessionView>> = db.studySessionDao().allFlow()
+    fun tagsFlow(): Flow<List<Tag>> = db.tagDao().allTags()
+    fun entriesForTarget(targetKey: String): Flow<List<VerseTagEntry>> =
+        db.entryDao().entriesForTarget(targetKey)
+    fun taggedTargetKeysFlow(): Flow<List<String>> =
+        db.tagAssignmentDao().taggedTargetKeysFlow()
+
+    suspend fun getOrCreateTag(name: String, colorHex: String = "#4A6FA5"): Tag {
+        val displayName = normalizeTagDisplayName(name)
+        require(displayName.isNotBlank()) { "Tag name cannot be empty." }
+        val normalized = displayName.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        return db.withTransaction {
+            db.tagDao().byNormalizedName(normalized)?.let { return@withTransaction it.toTag() }
+            val now = System.currentTimeMillis()
+            db.tagDao().insert(
+                TagEntity(
+                    stableId = UUID.randomUUID().toString(),
+                    name = displayName,
+                    normalizedName = normalized,
+                    colorHex = colorHex,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            db.tagDao().byNormalizedName(normalized)?.toTag()
+                ?: error("Tag could not be persisted.")
+        }
+    }
+
+    suspend fun saveTagAssignment(target: StudyTargetInput, tagId: Long, note: String = "") {
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            check(db.tagDao().byId(tagId) != null) { "Tag does not exist." }
+            val targetId = ensureTarget(target, now)
+            db.tagAssignmentDao().insert(
+                TagAssignmentEntity(targetId = targetId, tagId = tagId, createdAt = now)
+            )
+            if (note.isNotBlank()) {
+                val existingNote = db.studyNoteDao().latestForTarget(targetId)
+                if (existingNote != null) {
+                    db.studyNoteDao().update(existingNote.copy(body = note.trim(), updatedAt = now))
+                } else {
+                    val noteId = UUID.randomUUID().toString()
+                    db.studyNoteDao().insert(StudyNoteEntity(noteId, "", note.trim(), now, now))
+                    db.studyNoteDao().linkTarget(NoteTargetEntity(noteId, targetId))
+                }
+            }
+        }
+    }
 
     /** The last meaningful workspace state to restore when a saved session is resumed. */
     fun workspaceStateFlow(sessionId: String): Flow<WorkspaceStateView?> =
@@ -594,6 +663,16 @@ class StudyRepository(private val db: AppDatabase) {
             "Highlight color must be a hex color."
         }
     }
+
+    private fun normalizeTagDisplayName(value: String): String =
+        value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { word ->
+            word.replaceFirstChar { first ->
+                if (first.isLowerCase()) first.titlecase(Locale.ROOT) else first.toString()
+            }
+        }
+
+    private fun TagEntity.toTag(): Tag =
+        Tag(id = id, name = name, colorHex = colorHex, createdAt = createdAt, stableId = stableId)
 
     private fun normalizeName(name: String): String {
         val normalized = name.trim().replace(Regex("\\s+"), " ")

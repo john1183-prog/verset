@@ -395,6 +395,53 @@ class StudyRepositoryTest {
     }
 
     @Test
+    fun tagsUseStablePassageKeysAndRemainIndependentFromLegacyVerseIds() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val verse = com.johndev.verset.data.Verse(
+                id = 42_003_016L,
+                bookIndex = 42,
+                book = "John",
+                chapter = 3,
+                verse = 16,
+                text = "For God so loved the world",
+                passageKey = "kjv-native:John:3:16"
+            )
+            val target = StudyTargetInput.fromVerse(verse)
+            assertEquals("kjv-native:John:3:16", target.targetKey)
+            assertEquals("verset.edition.kjv-bundled", target.editionId)
+            assertEquals("verset.reference.kjv-bundled-native", target.referenceSchemeId)
+
+            val tag = repository.getOrCreateTag("  grace   promises ")
+            val sameTag = repository.getOrCreateTag("Grace promises")
+            assertEquals("Tag names should normalize consistently", tag.id, sameTag.id)
+
+            repository.saveTagAssignment(target, tag.id, "Read the surrounding chapter.")
+            repository.saveTagAssignment(target, tag.id)
+            assertEquals(listOf(target.targetKey), repository.taggedTargetKeysFlow().first())
+
+            val assignment = repository.entriesForTarget(target.targetKey).first().single()
+            assertEquals(tag.id, assignment.tagId)
+            assertEquals("Read the surrounding chapter.", assignment.note)
+
+            val storedTarget = requireNotNull(database.studyTargetDao().byKey(target.targetKey))
+            assertEquals("Stable target identity must not depend on the old numeric verse formula", null, storedTarget.legacyReferenceId)
+            assertEquals(
+                "A legacy numeric lookup must not be required to discover a tag",
+                listOf(target.targetKey),
+                repository.taggedTargetKeysFlow().first()
+            )
+            assertEquals(1, repository.notesFlow().first().size)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun invalidHighlightsAndEmptyNotesAreRejected() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)

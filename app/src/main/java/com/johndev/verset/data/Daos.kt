@@ -298,6 +298,14 @@ interface TagAssignmentDao {
     suspend fun deleteForTag(tagId: Long)
     @Query("DELETE FROM tag_assignments WHERE id = :assignmentId")
     suspend fun deleteById(assignmentId: Long)
+
+    @Query("""
+        SELECT DISTINCT st.targetKey
+        FROM tag_assignments ta
+        INNER JOIN study_targets st ON st.id = ta.targetId
+        ORDER BY st.targetKey
+    """)
+    fun taggedTargetKeysFlow(): Flow<List<String>>
 }
 
 @Dao
@@ -352,6 +360,26 @@ interface VerseTagEntryDao {
         WHERE st.legacyReferenceId = :verseId ORDER BY ta.createdAt DESC
     """)
     fun entriesForVerse(verseId: Long): Flow<List<VerseTagEntry>>
+
+    @Query("""
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId,
+               COALESCE(st.bookNameSnapshot, '') AS book,
+               CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
+               CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
+               COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
+               COALESCE((SELECT sn.body FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id ORDER BY sn.updatedAt DESC LIMIT 1), '') AS note,
+               ta.createdAt AS createdAt,
+               COALESCE((SELECT MAX(sn.updatedAt) FROM note_targets nt INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id), ta.createdAt) AS updatedAt,
+               NULL AS remoteId, 0 AS dirty
+        FROM tag_assignments ta
+        INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId
+        WHERE st.targetKey = :targetKey
+        ORDER BY ta.createdAt DESC
+    """)
+    fun entriesForTarget(targetKey: String): Flow<List<VerseTagEntry>>
 
     @Query("SELECT DISTINCT legacyReferenceId FROM study_targets WHERE legacyReferenceId IS NOT NULL AND id IN (SELECT targetId FROM tag_assignments)")
     fun taggedVerseIds(): Flow<List<Long>>

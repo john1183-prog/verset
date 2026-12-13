@@ -9,15 +9,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.Tag
 import com.johndev.verset.data.Verse
-import com.johndev.verset.repository.BibleRepository
+import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TagVerseDialog(verse: Verse, repository: BibleRepository, onDismiss: () -> Unit) {
+fun TagVerseDialog(verse: Verse, repository: StudyRepository, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val target = remember(verse.passageKey) { StudyTargetInput.fromVerse(verse) }
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
-    val existingEntries by repository.entriesForVerse(verse.id).collectAsState(initial = emptyList())
+    val existingEntries by repository.entriesForTarget(target.targetKey).collectAsState(initial = emptyList())
 
     var selectedTagId by remember { mutableStateOf<Long?>(null) }
     var newTagName by remember { mutableStateOf("") }
@@ -84,7 +86,7 @@ fun TagVerseDialog(verse: Verse, repository: BibleRepository, onDismiss: () -> U
                         } else {
                             tags.first { it.id == selectedTagId }
                         }
-                        repository.saveEntry(verse, tag.id, note.trim())
+                        repository.saveTagAssignment(target, tag.id, note.trim())
                         onDismiss()
                     }
                 }

@@ -161,6 +161,7 @@ fun VersetNavGraph(
             composable("reader") {
                 ReaderScreen(
                     repository = repository,
+                    studyRepository = studyRepository,
                     prefs = prefs,
                     jumpTarget = pendingJump,
                     jumpVerse = pendingJumpVerse,

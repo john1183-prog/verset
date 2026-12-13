@@ -43,6 +43,8 @@ import com.johndev.verset.export.ImageCardExporter
 import com.johndev.verset.export.ImageFont
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
+import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -57,6 +59,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ReaderScreen(
     repository: BibleRepository,
+    studyRepository: StudyRepository,
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
     jumpVerse: Int? = null,
@@ -92,8 +95,10 @@ fun ReaderScreen(
     }
     suspend fun autoTagSelected(selected: List<Verse>) {
         if (!prefs.autoTagOnShare) return
-        val sharedTag = repository.getOrCreateTag("Shared", "#6B4A8B")
-        selected.forEach { repository.saveEntry(it, sharedTag.id, "") }
+        val sharedTag = studyRepository.getOrCreateTag("Shared", "#6B4A8B")
+        selected.forEach {
+            studyRepository.saveTagAssignment(StudyTargetInput.fromVerse(it), sharedTag.id)
+        }
     }
     fun shareSelectedAsText(selected: List<Verse>) {
         if (selected.isEmpty()) return
@@ -155,8 +160,8 @@ fun ReaderScreen(
     }
 
     val verses by repository.chapterFlow(bookIndex, chapter).collectAsState(initial = emptyList())
-    val taggedIdsList by repository.taggedVerseIds().collectAsState(initial = emptyList())
-    val taggedIds = remember(taggedIdsList) { taggedIdsList.toSet() }
+    val taggedTargetKeys by studyRepository.taggedTargetKeysFlow().collectAsState(initial = emptyList())
+    val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
     val currentBook = books.find { it.bookIndex == bookIndex }
 
     var searchResults by remember { mutableStateOf<List<Verse>>(emptyList()) }
@@ -367,7 +372,7 @@ fun ReaderScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 16.dp)
                 ) {
                     itemsIndexed(verses, key = { _, v -> v.id }) { _, verse ->
-                        val isTagged = taggedIds.contains(verse.id)
+                        val isTagged = taggedTargetKeySet.contains(verse.passageKey)
                         val isSelected = selectedVerseIds.contains(verse.id)
                         var showVerseMenu by remember { mutableStateOf(false) }
                         val isHighlighted = verse.id == highlightedVerseId
@@ -437,6 +442,7 @@ fun ReaderScreen(
                             VerseActionMenu(
                                 verse = verse,
                                 repository = repository,
+                                studyRepository = studyRepository,
                                 prefs = prefs,
                                 onDismiss = { showVerseMenu = false },
                                 onTag = { verseToTag = verse; showVerseMenu = false },
@@ -478,7 +484,7 @@ fun ReaderScreen(
     }
 
     verseToTag?.let { verse ->
-        TagVerseDialog(verse = verse, repository = repository, onDismiss = { verseToTag = null })
+        TagVerseDialog(verse = verse, repository = studyRepository, onDismiss = { verseToTag = null })
     }
 
     if (showMultiThemePicker) {
@@ -537,6 +543,7 @@ fun ReaderScreen(
 private fun VerseActionMenu(
     verse: Verse,
     repository: BibleRepository,
+    studyRepository: StudyRepository,
     prefs: Prefs,
     onDismiss: () -> Unit,
     onTag: () -> Unit,
@@ -549,8 +556,8 @@ private fun VerseActionMenu(
 
     suspend fun autoTagIfEnabled() {
         if (!prefs.autoTagOnShare) return
-        val sharedTag = repository.getOrCreateTag("Shared", "#6B4A8B")
-        repository.saveEntry(verse, sharedTag.id, "")
+        val sharedTag = studyRepository.getOrCreateTag("Shared", "#6B4A8B")
+        studyRepository.saveTagAssignment(StudyTargetInput.fromVerse(verse), sharedTag.id)
     }
 
     AlertDialog(
