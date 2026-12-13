@@ -63,6 +63,100 @@ class BibleBootstrapTest {
     }
 
     @Test
+    fun passageAnchorsAreReusedAcrossResourceReleases() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val now = System.currentTimeMillis()
+            database.resourceDao().insertResource(
+                ResourceEntity("versioned-resource", "bible", "Versioned test Bible")
+            )
+            database.referenceSchemeDao().insert(
+                ReferenceSchemeEntity("test-scheme", "Test scheme")
+            )
+            database.bookDao().insertCanonProfile(
+                CanonProfileEntity("test-canon", "Test canon", "1")
+            )
+            database.bookDao().insertBooks(
+                listOf(BookEntity("GEN", "Genesis", "OT", 50))
+            )
+            database.bookDao().insertCanonBooks(
+                listOf(CanonProfileBookEntity("test-canon", "GEN", 0))
+            )
+            database.editionDao().insert(
+                BibleEditionEntity(
+                    editionId = "test-edition",
+                    resourceId = "versioned-resource",
+                    name = "Test edition",
+                    abbreviation = "TST",
+                    languageTag = "en",
+                    referenceSchemeId = "test-scheme",
+                    canonProfileId = "test-canon"
+                )
+            )
+
+            val stableKey = "test-edition:test-scheme:GEN:1:1"
+            val anchor = PassageAnchorEntity(
+                stableKey = stableKey,
+                editionId = "test-edition",
+                referenceSchemeId = "test-scheme",
+                bookKey = "GEN",
+                bookOrder = 0,
+                chapterLabel = "1",
+                startVerseLabel = "1"
+            )
+
+            database.resourceDao().insertRelease(
+                ResourceReleaseEntity("release-one", "versioned-resource", "1", installedAt = now)
+            )
+            database.verseDao().insertPassageAnchors(listOf(anchor))
+            val firstAnchor = database.verseDao()
+                .passageIdsByStableKeys(listOf(stableKey)).single()
+            database.verseDao().insertTextUnits(
+                listOf(
+                    TextUnitEntity(
+                        stableUnitKey = "release-one:$stableKey",
+                        resourceReleaseId = "release-one",
+                        passageAnchorId = firstAnchor.id,
+                        unitType = "verse",
+                        text = "In the beginning",
+                        sequence = 0
+                    )
+                )
+            )
+
+            database.resourceDao().insertRelease(
+                ResourceReleaseEntity("release-two", "versioned-resource", "2", installedAt = now + 1)
+            )
+            database.verseDao().insertPassageAnchors(listOf(anchor))
+            val secondAnchor = database.verseDao()
+                .passageIdsByStableKeys(listOf(stableKey)).single()
+            database.verseDao().insertTextUnits(
+                listOf(
+                    TextUnitEntity(
+                        stableUnitKey = "release-two:$stableKey",
+                        resourceReleaseId = "release-two",
+                        passageAnchorId = secondAnchor.id,
+                        unitType = "verse",
+                        text = "In the beginning God created",
+                        sequence = 0
+                    )
+                )
+            )
+
+            assertEquals("Passage identity must not change between releases", firstAnchor.id, secondAnchor.id)
+            assertEquals(1L, scalar(database, "SELECT COUNT(*) FROM passage_anchors"))
+            assertEquals(1, database.verseDao().countForRelease("release-one"))
+            assertEquals(1, database.verseDao().countForRelease("release-two"))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun removingResourceReleaseRemovesItsGraphAndSearchDataButKeepsPersonalData() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
