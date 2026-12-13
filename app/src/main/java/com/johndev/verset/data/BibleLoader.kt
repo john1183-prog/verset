@@ -156,6 +156,7 @@ object BibleLoader {
                 )
 
                 val parserDigest = MessageDigest.getInstance("SHA-256")
+                val sourceContentDigest = MessageDigest.getInstance("SHA-256")
                 val digestStream = DigestInputStream(context.assets.open("kjv_verses.json"), parserDigest)
                 val anchors = ArrayList<PassageAnchorEntity>(BATCH_SIZE)
                 val records = ArrayList<SourceVerse>(BATCH_SIZE)
@@ -234,6 +235,8 @@ object BibleLoader {
 
                         val key = bookKeys[bookIndex]
                         val stableKey = "$EDITION_ID:$SCHEME_ID:$key:$chapter:$verse"
+                        updateDigestField(sourceContentDigest, stableKey)
+                        updateDigestField(sourceContentDigest, text)
                         anchors += PassageAnchorEntity(
                             stableKey = stableKey,
                             editionId = EDITION_ID,
@@ -273,6 +276,16 @@ object BibleLoader {
                     "KJV book chapter ranges do not match canon metadata"
                 }
 
+                // Compare the source sequence with what SQLite actually stored.
+                // This catches missing, reordered, mis-linked and altered text rows
+                // before a release can become visible to readers.
+                val sourceContentHash = sourceContentDigest.digest().toHex()
+                val storedContentHash = contentSha256ForRelease(db, releaseId)
+                    ?: error("Stored KJV rows failed structural integrity verification")
+                check(storedContentHash == sourceContentHash) {
+                    "Stored KJV content does not match the imported source sequence"
+                }
+
                 db.resourceDao().deactivateReleases(RESOURCE_ID)
                 db.resourceDao().updateRelease(
                     ResourceReleaseEntity(
@@ -281,6 +294,7 @@ object BibleLoader {
                         version = "bundle-sha256-$releaseHash",
                         sourceRevision = SOURCE_REVISION,
                         payloadSha256 = releaseHash,
+                        contentSha256 = sourceContentHash,
                         installedAt = System.currentTimeMillis(),
                         isVerified = true,
                         isActive = true
@@ -298,12 +312,66 @@ object BibleLoader {
 
     private suspend fun isReleaseContentComplete(db: AppDatabase, releaseId: String): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
+        val expectedContentHash = release.contentSha256 ?: return false
+        val actualContentHash = contentSha256ForRelease(db, releaseId) ?: return false
         return release.isVerified &&
             release.sourceRevision == SOURCE_REVISION &&
+            release.payloadSha256?.matches(Regex("^[0-9a-f]{64}$")) == true &&
+            expectedContentHash.matches(Regex("^[0-9a-f]{64}$")) &&
+            actualContentHash == expectedContentHash &&
             db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
             db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
             db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
             db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
+    }
+
+    /**
+     * Hashes the actual persisted corpus in sequence order without materializing
+     * all 31,102 verses in memory. A release is invalid if its rows are missing,
+     * reordered, linked to the wrong passage, or have changed text.
+     */
+    private fun contentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val cursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT tu.sequence, tu.stableUnitKey, tu.text, pa.stableKey, tu.unitType
+            FROM text_units tu
+            INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+            WHERE tu.resourceReleaseId = ?
+            ORDER BY tu.sequence ASC
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        cursor.use {
+            var expectedSequence = 0
+            while (it.moveToNext()) {
+                val sequence = it.getInt(0)
+                val stableUnitKey = it.getString(1)
+                val text = it.getString(2)
+                val passageStableKey = it.getString(3)
+                val unitType = it.getString(4)
+                if (sequence != expectedSequence || unitType != "verse") return null
+                if (stableUnitKey != "$releaseId:$passageStableKey") return null
+                updateDigestField(digest, passageStableKey)
+                updateDigestField(digest, text)
+                expectedSequence++
+            }
+            if (expectedSequence != EXPECTED_KJV_VERSES) return null
+        }
+        return digest.digest().toHex()
+    }
+
+    private fun updateDigestField(digest: MessageDigest, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        digest.update(
+            byteArrayOf(
+                (bytes.size ushr 24).toByte(),
+                (bytes.size ushr 16).toByte(),
+                (bytes.size ushr 8).toByte(),
+                bytes.size.toByte()
+            )
+        )
+        digest.update(bytes)
     }
 
     private fun sha256Text(value: String): String =
