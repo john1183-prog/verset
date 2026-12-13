@@ -317,6 +317,16 @@ class StudyRepositoryTest {
             assertEquals("Romans 8:5", session.currentReference)
             assertEquals(2, session.targetCount)
             val secondSessionId = repository.createSession("Separate study", romans85)
+            assertEquals(
+                "Starting a new session must pause the previous active session",
+                "paused",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.status
+            )
+            assertEquals(
+                "Only the new session should remain active",
+                1,
+                repository.sessionsFlow().first().count { it.status == "active" }
+            )
             repository.saveReadingPosition(
                 "verset.edition.kjv-bundled", romans85, "chapter", 256f, secondSessionId
             )

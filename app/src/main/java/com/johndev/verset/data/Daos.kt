@@ -457,6 +457,14 @@ interface StudySessionDao {
     @Update
     suspend fun update(session: StudySessionEntity)
 
+    @Query("""
+        UPDATE study_sessions
+        SET status = 'paused', updatedAt = :updatedAt
+        WHERE status = 'active'
+          AND (:exceptSessionId IS NULL OR sessionId != :exceptSessionId)
+    """)
+    suspend fun pauseOtherActiveSessions(exceptSessionId: String?, updatedAt: Long)
+
     @Query("SELECT * FROM study_sessions WHERE sessionId = :sessionId LIMIT 1")
     suspend fun byId(sessionId: String): StudySessionEntity?
 

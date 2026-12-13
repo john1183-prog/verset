@@ -490,7 +490,7 @@ data class ReadingPositionEntity(
 @Entity(
     tableName = "study_sessions",
     foreignKeys = [ForeignKey(entity = StudyTargetEntity::class, parentColumns = ["id"], childColumns = ["currentTargetId"], onDelete = ForeignKey.SET_NULL)],
-    indices = [Index("updatedAt"), Index("currentTargetId")]
+    indices = [Index("updatedAt"), Index("currentTargetId"), Index("status")]
 )
 data class StudySessionEntity(
     @PrimaryKey val sessionId: String,

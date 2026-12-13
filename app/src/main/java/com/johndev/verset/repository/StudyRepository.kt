@@ -152,6 +152,7 @@ class StudyRepository(private val db: AppDatabase) {
         val now = System.currentTimeMillis()
         val sessionId = UUID.randomUUID().toString()
         db.withTransaction {
+            db.studySessionDao().pauseOtherActiveSessions(null, now)
             db.studySessionDao().insert(
                 StudySessionEntity(sessionId, cleanTitle, SESSION_ACTIVE, null, now, now)
             )
@@ -211,7 +212,11 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val current = db.studySessionDao().byId(sessionId)
                 ?: error("Study session does not exist.")
-            db.studySessionDao().update(current.copy(status = normalized, updatedAt = System.currentTimeMillis()))
+            val now = System.currentTimeMillis()
+            if (normalized == SESSION_ACTIVE) {
+                db.studySessionDao().pauseOtherActiveSessions(sessionId, now)
+            }
+            db.studySessionDao().update(current.copy(status = normalized, updatedAt = now))
         }
     }
 
