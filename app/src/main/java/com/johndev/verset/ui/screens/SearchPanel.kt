@@ -335,6 +335,7 @@ fun SearchPanel(
                     }
                 }
             }
+            }
 
             // ── Level 3: Verse grid ────────────────────────────────────────────
             is SearchLevel.Verses -> {
