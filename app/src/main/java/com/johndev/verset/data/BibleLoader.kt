@@ -170,6 +170,17 @@ object BibleLoader {
                         .associate { it.stableKey to it.id }
                     check(idsByKey.size == records.size) { "Passage anchor lookup count mismatch" }
 
+                    // Stable passage keys identify the same canonical anchor across
+                    // resource releases. Refresh all canonical metadata on reuse so
+                    // a damaged anchor cannot poison every subsequent reinstall.
+                    val resolvedAnchors = anchors.map { anchor ->
+                        anchor.copy(
+                            id = idsByKey[anchor.stableKey]
+                                ?: error("Missing passage anchor after insert: ${anchor.stableKey}")
+                        )
+                    }
+                    db.verseDao().updatePassageAnchors(resolvedAnchors)
+
                     val textUnits = ArrayList<TextUnitEntity>(records.size)
                     records.forEach { row ->
                         val bookKey = bookKeys[row.bookIndex]
