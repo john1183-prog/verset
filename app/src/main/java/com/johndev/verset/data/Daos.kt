@@ -235,6 +235,31 @@ interface StudyTargetDao {
     suspend fun update(target: StudyTargetEntity)
     @Query("SELECT targetId FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
     suspend fun targetIdForAssignment(assignmentId: Long): Long?
+
+    /**
+     * Removes a transient target only when no user-authored or history record
+     * still references it. The active reading-position and session pointers
+     * must be moved first.
+     */
+    @Query("""
+        DELETE FROM study_targets
+        WHERE id = :targetId
+          AND NOT EXISTS (SELECT 1 FROM note_targets WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM tag_assignments WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM bookmarks WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM highlights WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM collection_items WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM reading_events WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM reading_positions WHERE targetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM study_sessions WHERE currentTargetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM study_workspace_states WHERE inspectorTargetId = :targetId)
+          AND NOT EXISTS (SELECT 1 FROM session_targets WHERE targetId = :targetId)
+          AND NOT EXISTS (
+              SELECT 1 FROM personal_relationships
+              WHERE sourceTargetId = :targetId OR targetTargetId = :targetId
+          )
+    """)
+    suspend fun deleteIfUnreferenced(targetId: Long): Int
 }
 
 @Dao
@@ -486,6 +511,12 @@ data class PersonalRelationshipView(
     val updatedAt: Long
 )
 
+data class ReadingPositionSnapshot(
+    val referenceSnapshot: String,
+    val readingMode: String,
+    val scrollOffset: Float
+)
+
 @Dao
 interface ReadingPositionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -496,7 +527,36 @@ interface ReadingPositionDao {
         WHERE editionId = :editionId AND scopeKey = :scopeKey
         LIMIT 1
     """)
+    suspend fun byScope(editionId: String, scopeKey: String): ReadingPositionEntity?
+
+    @Query("""
+        SELECT targetId FROM reading_positions
+        WHERE sessionId = :sessionId
+        ORDER BY updatedAt DESC
+        LIMIT 1
+    """)
+    suspend fun latestTargetIdForSession(sessionId: String): Long?
+
+    @Query("SELECT targetId FROM reading_positions WHERE sessionId = :sessionId")
+    suspend fun targetIdsForSession(sessionId: String): List<Long>
+
+    @Query("""
+        SELECT * FROM reading_positions
+        WHERE editionId = :editionId AND scopeKey = :scopeKey
+        LIMIT 1
+    """)
     fun positionFlow(editionId: String, scopeKey: String): Flow<ReadingPositionEntity?>
+
+    @Query("""
+        SELECT st.referenceSnapshot AS referenceSnapshot,
+               rp.readingMode AS readingMode,
+               rp.scrollOffset AS scrollOffset
+        FROM reading_positions rp
+        INNER JOIN study_targets st ON st.id = rp.targetId
+        WHERE rp.editionId = :editionId AND rp.scopeKey = :scopeKey
+        LIMIT 1
+    """)
+    fun positionSnapshotFlow(editionId: String, scopeKey: String): Flow<ReadingPositionSnapshot?>
 
     @Query("DELETE FROM reading_positions WHERE editionId = :editionId AND scopeKey = :scopeKey")
     suspend fun delete(editionId: String, scopeKey: String)
@@ -570,6 +630,9 @@ interface StudySessionDao {
         ORDER BY x.position ASC
     """)
     fun targetsFlow(sessionId: String): Flow<List<SessionTargetView>>
+
+    @Query("SELECT targetId FROM session_targets WHERE sessionId = :sessionId")
+    suspend fun targetIdsForSession(sessionId: String): List<Long>
 
     @Query("SELECT * FROM session_targets WHERE sessionId = :sessionId AND targetId = :targetId LIMIT 1")
     suspend fun targetById(sessionId: String, targetId: Long): SessionTargetEntity?

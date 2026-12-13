@@ -172,6 +172,12 @@ class StudyRepository(private val db: AppDatabase) {
     ): Flow<ReadingPositionEntity?> =
         db.readingPositionDao().positionFlow(editionId, sessionId ?: DEFAULT_READING_SCOPE)
 
+    fun readingPositionSnapshotFlow(
+        editionId: String,
+        sessionId: String? = null
+    ): Flow<ReadingPositionSnapshot?> =
+        db.readingPositionDao().positionSnapshotFlow(editionId, sessionId ?: DEFAULT_READING_SCOPE)
+
     suspend fun saveReadingPosition(
         editionId: String,
         target: StudyTargetInput,
@@ -187,18 +193,25 @@ class StudyRepository(private val db: AppDatabase) {
         }
         val now = System.currentTimeMillis()
         db.withTransaction {
+            val scopeKey = sessionId ?: DEFAULT_READING_SCOPE
+            val previousPosition = db.readingPositionDao().byScope(editionId, scopeKey)
+            val targetId = ensureTarget(target, now)
+
+            // The current reading pointer is separate from the user's curated
+            // session passage list. Scrolling must never append every verse to
+            // session_targets.
             if (sessionId != null) {
-                check(db.studySessionDao().byId(sessionId) != null) { "Study session does not exist." }
+                val session = db.studySessionDao().byId(sessionId)
+                    ?: error("Study session does not exist.")
+                db.studySessionDao().update(
+                    session.copy(currentTargetId = targetId, updatedAt = now)
+                )
             }
-            val targetId = if (sessionId == null) {
-                ensureTarget(target, now)
-            } else {
-                setCurrentTargetInsideTransaction(sessionId, target, now)
-            }
+
             db.readingPositionDao().upsert(
                 ReadingPositionEntity(
                     editionId = editionId,
-                    scopeKey = sessionId ?: DEFAULT_READING_SCOPE,
+                    scopeKey = scopeKey,
                     targetId = targetId,
                     readingMode = readingMode,
                     scrollOffset = scrollOffset,
@@ -206,11 +219,22 @@ class StudyRepository(private val db: AppDatabase) {
                     updatedAt = now
                 )
             )
+
+            // A target is only discarded after both active pointers move, and
+            // only when no saved study record or history entry still uses it.
+            previousPosition?.targetId
+                ?.takeIf { it != targetId }
+                ?.let { db.studyTargetDao().deleteIfUnreferenced(it) }
         }
     }
 
     suspend fun clearReadingPosition(editionId: String, sessionId: String? = null) {
-        db.readingPositionDao().delete(editionId, sessionId ?: DEFAULT_READING_SCOPE)
+        db.withTransaction {
+            val scopeKey = sessionId ?: DEFAULT_READING_SCOPE
+            val previous = db.readingPositionDao().byScope(editionId, scopeKey)
+            db.readingPositionDao().delete(editionId, scopeKey)
+            previous?.let { db.studyTargetDao().deleteIfUnreferenced(it.targetId) }
+        }
     }
 
     suspend fun createSession(
@@ -304,12 +328,17 @@ class StudyRepository(private val db: AppDatabase) {
             val now = System.currentTimeMillis()
             db.studySessionDao().removeTarget(sessionId, target.id)
             db.readingPositionDao().deleteForSessionTarget(sessionId, target.id)
+            val currentTargetId = if (session.currentTargetId == target.id) {
+                // If the removed focus was current, fall back to the most recent
+                // reading position that remains in this session.
+                db.readingPositionDao().latestTargetIdForSession(sessionId)
+            } else {
+                session.currentTargetId
+            }
             db.studySessionDao().update(
-                session.copy(
-                    currentTargetId = if (session.currentTargetId == target.id) null else session.currentTargetId,
-                    updatedAt = now
-                )
+                session.copy(currentTargetId = currentTargetId, updatedAt = now)
             )
+            db.studyTargetDao().deleteIfUnreferenced(target.id)
         }
     }
 
@@ -326,7 +355,18 @@ class StudyRepository(private val db: AppDatabase) {
     }
 
     suspend fun deleteSession(sessionId: String) {
-        db.studySessionDao().delete(sessionId)
+        db.withTransaction {
+            val session = db.studySessionDao().byId(sessionId) ?: return@withTransaction
+            val formerTargetIds = (
+                db.studySessionDao().targetIdsForSession(sessionId) +
+                    db.readingPositionDao().targetIdsForSession(sessionId) +
+                    listOfNotNull(session.currentTargetId)
+                ).distinct()
+            db.studySessionDao().delete(sessionId)
+            formerTargetIds.forEach { targetId ->
+                db.studyTargetDao().deleteIfUnreferenced(targetId)
+            }
+        }
     }
 
     private suspend fun setCurrentTargetInsideTransaction(

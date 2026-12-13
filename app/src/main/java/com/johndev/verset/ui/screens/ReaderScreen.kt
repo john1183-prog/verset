@@ -32,11 +32,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.data.StudySessionView
 import com.johndev.verset.data.Verse
 import com.johndev.verset.data.verseId
 import com.johndev.verset.export.CardTheme
@@ -49,6 +51,10 @@ import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -145,16 +151,15 @@ fun ReaderScreen(
     }
 
     var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(jumpTarget, jumpVerse) {
-        jumpTarget?.let { (b, c) ->
-            bookIndex = b
-            chapter = c
-            prefs.lastBookIndex = b
-            prefs.lastChapter = c
-            pendingVerseToScroll = jumpVerse
-            onJumpConsumed()
-        }
+    var pendingReadingOffset by remember { mutableStateOf(0f) }
+    var sessions by remember { mutableStateOf<List<StudySessionView>?>(null) }
+    LaunchedEffect(studyRepository) {
+        studyRepository.sessionsFlow().collect { sessions = it }
     }
+    val sessionsLoaded = sessions != null
+    val activeSessionId = sessions?.firstOrNull { it.status == "active" }?.sessionId
+    val readingScopeKey = activeSessionId ?: "default"
+    var restoredReadingScopeKey by remember { mutableStateOf<String?>(null) }
 
     var debouncedQuery by remember { mutableStateOf("") }
     LaunchedEffect(searchQuery) {
@@ -202,16 +207,135 @@ fun ReaderScreen(
     }
     var highlightedVerseId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(jumpTarget, jumpVerse, activeSessionId, books, sessionsLoaded) {
+        // Resolve the active session before consuming an external navigation
+        // request, otherwise a late session emission could overwrite that jump
+        // with an older saved position.
+        if (!sessionsLoaded || (jumpTarget != null && jumpVerse != null && books.isEmpty())) {
+            return@LaunchedEffect
+        }
+        val scopeKey = activeSessionId ?: "default"
+        if (jumpTarget != null) {
+            val (targetBook, targetChapter) = jumpTarget
+            bookIndex = targetBook
+            chapter = targetChapter
+            prefs.lastBookIndex = targetBook
+            prefs.lastChapter = targetChapter
+            pendingVerseToScroll = jumpVerse
+            pendingReadingOffset = 0f
+
+            // A resumed session may navigate to the same saved passage. Restore
+            // its within-chapter offset only when the requested reference matches.
+            if (jumpVerse != null) {
+                val saved = studyRepository.readingPositionSnapshotFlow(
+                    com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                    activeSessionId
+                ).first()
+                if (saved?.readingMode == "chapter") {
+                    val savedReference = parseReference(saved.referenceSnapshot, books)
+                    if (
+                        savedReference != null &&
+                        savedReference.book.bookIndex == targetBook &&
+                        savedReference.chapter == targetChapter &&
+                        savedReference.verse == jumpVerse
+                    ) {
+                        pendingReadingOffset = saved.scrollOffset
+                    }
+                }
+            }
+            restoredReadingScopeKey = scopeKey
+            onJumpConsumed()
+        } else if (
+            sessions != null &&
+            restoredReadingScopeKey != scopeKey &&
+            books.isNotEmpty()
+        ) {
+            val saved = studyRepository.readingPositionSnapshotFlow(
+                com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                activeSessionId
+            ).first()
+            if (saved?.readingMode == "chapter") {
+                val savedReference = parseReference(saved.referenceSnapshot, books)
+                if (savedReference != null) {
+                    bookIndex = savedReference.book.bookIndex
+                    chapter = savedReference.chapter
+                    prefs.lastBookIndex = savedReference.book.bookIndex
+                    prefs.lastChapter = savedReference.chapter
+                    pendingVerseToScroll = savedReference.verse
+                    pendingReadingOffset = saved.scrollOffset
+                }
+            }
+            restoredReadingScopeKey = scopeKey
+        }
+    }
+
+    LaunchedEffect(pendingVerseToScroll) {
+        pendingVerseToScroll?.let { target ->
+            scrollToVerse = target
+            pendingVerseToScroll = null
+        }
+    }
+
     LaunchedEffect(scrollToVerse, verses) {
         val target = scrollToVerse ?: return@LaunchedEffect
         if (verses.isEmpty()) return@LaunchedEffect
         val idx = verses.indexOfFirst { it.verse == target }
         if (idx >= 0) {
-            listState.animateScrollToItem(idx)
+            listState.animateScrollToItem(
+                index = idx,
+                scrollOffset = pendingReadingOffset.roundToInt()
+            )
             highlightedVerseId = verseId(bookIndex, chapter, target)
             scrollToVerse = null
+            pendingReadingOffset = 0f
         }
     }
+    LaunchedEffect(
+        verses,
+        bookIndex,
+        chapter,
+        activeSessionId,
+        sessionsLoaded,
+        restoredReadingScopeKey
+    ) {
+        if (!sessionsLoaded || verses.isEmpty() || restoredReadingScopeKey != readingScopeKey) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+            .distinctUntilChanged()
+            .collectLatest { (index, offset) ->
+                delay(700)
+                val firstVisibleVerse = verses.getOrNull(index) ?: return@collectLatest
+                if (
+                    firstVisibleVerse.bookIndex != bookIndex ||
+                    firstVisibleVerse.chapter != chapter ||
+                    firstVisibleVerse.passageKey.isBlank()
+                ) {
+                    return@collectLatest
+                }
+                try {
+                    studyRepository.saveReadingPosition(
+                        editionId = com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                        target = StudyTargetInput.fromVerse(firstVisibleVerse),
+                        readingMode = "chapter",
+                        scrollOffset = offset.toFloat(),
+                        sessionId = activeSessionId
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.w(
+                        "VersetReader",
+                        "Could not save reading position.",
+                        failure
+                    )
+                }
+            }
+    }
+
     LaunchedEffect(highlightedVerseId) {
         if (highlightedVerseId != null) {
             delay(2500)
@@ -319,7 +443,10 @@ fun ReaderScreen(
                 referenceMatch = referenceMatch,
                 onNavigate = { bIdx, ch, verseNum ->
                     goToChapter(bIdx, ch)
-                    if (verseNum != null) scrollToVerse = verseNum
+                    if (verseNum != null) {
+                        pendingReadingOffset = 0f
+                        scrollToVerse = verseNum
+                    }
                     showSearch = false
                     searchQuery = ""
                 },

@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +47,7 @@ class StudyRepositoryTest {
             val noteId = repository.createNote(john316, title = "God's love", body = "Study the context.")
             assertEquals(1, repository.notesFlow().first().size)
             assertEquals(noteId, repository.notesFlow().first().single().noteId)
+            assertEquals("John 3:16", repository.notesFlow().first().single().targetReferences)
 
             repository.updateNote(noteId, "God's love in context", "Read the whole chapter.")
             assertEquals("Read the whole chapter.", repository.notesFlow().first().single().body)
@@ -337,6 +339,20 @@ class StudyRepositoryTest {
             repository.saveReadingPosition(
                 "verset.edition.kjv-bundled", romans85, "continuous", 512f, sessionId
             )
+            val defaultSnapshot = repository.readingPositionSnapshotFlow(
+                "verset.edition.kjv-bundled"
+            ).first()
+            assertEquals("John 3:16", defaultSnapshot?.referenceSnapshot)
+            assertEquals("chapter", defaultSnapshot?.readingMode)
+            assertEquals(128f, defaultSnapshot?.scrollOffset ?: -1f, 0f)
+
+            val sessionSnapshot = repository.readingPositionSnapshotFlow(
+                "verset.edition.kjv-bundled", sessionId
+            ).first()
+            assertEquals("Romans 8:5", sessionSnapshot?.referenceSnapshot)
+            assertEquals("continuous", sessionSnapshot?.readingMode)
+            assertEquals(512f, sessionSnapshot?.scrollOffset ?: -1f, 0f)
+
             val session = repository.sessionsFlow().first().single()
             assertEquals("Romans 8:5", session.currentReference)
             assertEquals(2, session.targetCount)
@@ -398,6 +414,105 @@ class StudyRepositoryTest {
             assertNotEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled").first())
             repository.deleteSession(secondSessionId)
             assertTrue(repository.sessionsFlow().first().isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun readingPositionDoesNotPolluteSessionTargetsAndReclaimsOnlyUnreferencedTargets() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val sessionId = repository.createSession("Reading pointer test")
+            val john316 = StudyTargetInput(
+                "reading-pointer:John:3:16", "passage", "John 3:16", "For God so loved the world"
+            )
+            val romans85 = StudyTargetInput(
+                "reading-pointer:Romans:8:5", "passage", "Romans 8:5", "For they that are after the flesh"
+            )
+
+            repository.saveReadingPosition("test-edition", john316, "chapter", 32f, sessionId)
+            assertTrue(
+                "Reading position must not implicitly add every viewed passage to the curated session list",
+                repository.sessionTargetsFlow(sessionId).first().isEmpty()
+            )
+            assertEquals(
+                "John 3:16",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
+
+            repository.saveReadingPosition("test-edition", romans85, "chapter", 64f, sessionId)
+            assertTrue(repository.sessionTargetsFlow(sessionId).first().isEmpty())
+            assertEquals(
+                "Romans 8:5",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
+            assertEquals(
+                "The prior transient session position should be reclaimed after both pointers move",
+                null,
+                database.studyTargetDao().byKey(john316.targetKey)
+            )
+
+            val curatedTarget = StudyTargetInput(
+                "reading-curated:Philippians:4:13",
+                "passage",
+                "Philippians 4:13",
+                "I can do all things through Christ"
+            )
+            repository.setCurrentTarget(sessionId, curatedTarget)
+            repository.removeTargetFromSession(sessionId, curatedTarget.targetKey)
+            assertEquals(
+                "Removing a current curated target should restore the session's latest remaining reading position",
+                "Romans 8:5",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
+            assertEquals(
+                "A removed target with no other references should be reclaimed",
+                null,
+                database.studyTargetDao().byKey(curatedTarget.targetKey)
+            )
+
+            repository.deleteSession(sessionId)
+            assertEquals(
+                "Deleting a session should reclaim its transient current-position target",
+                null,
+                database.studyTargetDao().byKey(romans85.targetKey)
+            )
+
+            val defaultJohn = john316.copy(targetKey = "reading-default:John:3:16")
+            val defaultRomans = romans85.copy(targetKey = "reading-default:Romans:8:5")
+            repository.saveReadingPosition("test-edition-default", defaultJohn, "chapter", 12f)
+            repository.saveReadingPosition("test-edition-default", defaultRomans, "chapter", 24f)
+            assertEquals(
+                "The prior default reading position should not accumulate as an orphan target",
+                null,
+                database.studyTargetDao().byKey(defaultJohn.targetKey)
+            )
+
+            val bookmarked = john316.copy(targetKey = "reading-bookmarked:John:3:16")
+            repository.addBookmark(bookmarked)
+            repository.saveReadingPosition("test-edition-default", bookmarked, "chapter", 48f)
+            repository.saveReadingPosition("test-edition-default", defaultRomans, "chapter", 96f)
+            assertNotNull(
+                "A target referenced by a bookmark must never be reclaimed as transient",
+                database.studyTargetDao().byKey(bookmarked.targetKey)
+            )
+            assertEquals(1, repository.bookmarksFlow().first().size)
+
+            repository.clearReadingPosition("test-edition-default")
+            assertEquals(
+                "Clearing a reading pointer must preserve a target still owned by a bookmark",
+                bookmarked.targetKey,
+                database.studyTargetDao().byKey(bookmarked.targetKey)?.targetKey
+            )
+            assertEquals(
+                null,
+                repository.readingPositionFlow("test-edition-default").first()
+            )
         } finally {
             database.close()
         }

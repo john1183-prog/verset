@@ -674,7 +674,19 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                 items(notes, key = { it.noteId }) { note ->
                     androidx.compose.material3.ListItem(
                         headlineContent = { Text(note.title.ifBlank { "Untitled note" }) },
-                        supportingContent = { Text(note.body, maxLines = 3) },
+                        supportingContent = {
+                            Column {
+                                note.targetReferences?.takeIf { it.isNotBlank() }?.let { references ->
+                                    Text(
+                                        references,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 2
+                                    )
+                                }
+                                Text(note.body, maxLines = 3)
+                            }
+                        },
                         modifier = Modifier.clickable {
                             editingNoteId = note.noteId
                             noteTitle = note.title
