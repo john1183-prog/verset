@@ -341,6 +341,15 @@ class StudyRepositoryTest {
             assertEquals("Romans 8:5", session.currentReference)
             assertEquals(2, session.targetCount)
             val secondSessionId = repository.createSession("Separate study", romans85)
+            repository.renameSession(secondSessionId, "  Separate   focused study  ")
+            assertEquals(
+                "Separate focused study",
+                repository.sessionsFlow().first().single { it.sessionId == secondSessionId }.title
+            )
+            assertTrue(
+                "Empty study session titles must be rejected",
+                runCatching { repository.renameSession(secondSessionId, "   ") }.isFailure
+            )
             assertEquals(
                 "Starting a new session must pause the previous active session",
                 "paused",

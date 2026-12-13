@@ -313,6 +313,18 @@ class StudyRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun renameSession(sessionId: String, title: String) {
+        val normalized = normalizeName(title)
+        require(normalized.length <= 120) { "Study session titles cannot exceed 120 characters." }
+        db.withTransaction {
+            val current = db.studySessionDao().byId(sessionId)
+                ?: error("Study session does not exist.")
+            db.studySessionDao().update(
+                current.copy(title = normalized, updatedAt = System.currentTimeMillis())
+            )
+        }
+    }
+
     suspend fun deleteSession(sessionId: String) {
         db.studySessionDao().delete(sessionId)
     }

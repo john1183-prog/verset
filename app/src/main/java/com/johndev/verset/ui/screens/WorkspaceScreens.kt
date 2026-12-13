@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -199,6 +200,10 @@ fun LibraryScreen(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var showCreateCollection by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
+    var collectionDescription by remember { mutableStateOf("") }
+    var editingCollectionId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteCollectionId by remember { mutableStateOf<String?>(null) }
+    var collectionDialogError by remember { mutableStateOf<String?>(null) }
     var selectedCollectionId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedCollectionItemsFlow = remember(selectedCollectionId) {
         selectedCollectionId?.let { repository.collectionItemsFlow(it) } ?: flowOf(emptyList<CollectionItemView>())
@@ -257,8 +262,18 @@ fun LibraryScreen(
                             }
                         }
                         IconButton(onClick = {
-                            selectedCollectionId?.let { id -> scope.launch { repository.deleteCollection(id) } }
-                            selectedCollectionId = null
+                            selectedCollection?.let { collection ->
+                                editingCollectionId = collection.collectionId
+                                collectionName = collection.name
+                                collectionDescription = collection.description.orEmpty()
+                                collectionDialogError = null
+                            }
+                        }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Rename collection")
+                        }
+                        IconButton(onClick = {
+                            pendingDeleteCollectionId = selectedCollectionId
+                            collectionDialogError = null
                         }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
                         }
@@ -299,8 +314,21 @@ fun LibraryScreen(
                                 supportingContent = { Text("${item.itemCount} items") },
                                 modifier = Modifier.clickable { selectedCollectionId = item.collectionId },
                                 trailingContent = {
-                                    IconButton(onClick = { scope.launch { repository.deleteCollection(item.collectionId) } }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
+                                    Row {
+                                        IconButton(onClick = {
+                                            editingCollectionId = item.collectionId
+                                            collectionName = item.name
+                                            collectionDescription = item.description.orEmpty()
+                                            collectionDialogError = null
+                                        }) {
+                                            Icon(Icons.Filled.Edit, contentDescription = "Rename collection")
+                                        }
+                                        IconButton(onClick = {
+                                            pendingDeleteCollectionId = item.collectionId
+                                            collectionDialogError = null
+                                        }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete collection")
+                                        }
                                     }
                                 }
                             )
@@ -320,28 +348,157 @@ fun LibraryScreen(
 
     if (showCreateCollection) {
         AlertDialog(
-            onDismissRequest = { showCreateCollection = false },
+            onDismissRequest = {
+                showCreateCollection = false
+                collectionName = ""
+                collectionDescription = ""
+                collectionDialogError = null
+            },
             title = { Text("New collection") },
             text = {
-                OutlinedTextField(
-                    value = collectionName,
-                    onValueChange = { collectionName = it },
-                    label = { Text("Collection name") },
-                    singleLine = true
-                )
+                Column {
+                    OutlinedTextField(
+                        value = collectionName,
+                        onValueChange = { collectionName = it },
+                        label = { Text("Collection name") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = collectionDescription,
+                        onValueChange = { collectionDescription = it },
+                        label = { Text("Description (optional)") },
+                        minLines = 2
+                    )
+                    collectionDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     enabled = collectionName.isNotBlank(),
                     onClick = {
-                        scope.launch { repository.createCollection(collectionName) }
-                        collectionName = ""
-                        showCreateCollection = false
+                        scope.launch {
+                            try {
+                                repository.createCollection(collectionName, collectionDescription)
+                                showCreateCollection = false
+                                collectionName = ""
+                                collectionDescription = ""
+                                collectionDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                collectionDialogError = failure.message ?: "Could not create collection."
+                            }
+                        }
                     }
                 ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateCollection = false }) { Text("Cancel") }
+                TextButton(onClick = {
+                    showCreateCollection = false
+                    collectionName = ""
+                    collectionDescription = ""
+                    collectionDialogError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingCollectionId?.let { collectionId ->
+        AlertDialog(
+            onDismissRequest = {
+                editingCollectionId = null
+                collectionName = ""
+                collectionDescription = ""
+                collectionDialogError = null
+            },
+            title = { Text("Edit collection") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = collectionName,
+                        onValueChange = { collectionName = it },
+                        label = { Text("Collection name") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = collectionDescription,
+                        onValueChange = { collectionDescription = it },
+                        label = { Text("Description (optional)") },
+                        minLines = 2
+                    )
+                    collectionDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = collectionName.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                repository.renameCollection(collectionId, collectionName, collectionDescription)
+                                editingCollectionId = null
+                                collectionName = ""
+                                collectionDescription = ""
+                                collectionDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                collectionDialogError = failure.message ?: "Could not update collection."
+                            }
+                        }
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    editingCollectionId = null
+                    collectionName = ""
+                    collectionDescription = ""
+                    collectionDialogError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingDeleteCollectionId?.let { collectionId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCollectionId = null },
+            title = { Text("Delete collection?") },
+            text = {
+                Column {
+                    Text("This removes the collection and its saved passage links. The underlying passages, notes and bookmarks are not deleted.")
+                    collectionDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                repository.deleteCollection(collectionId)
+                                if (selectedCollectionId == collectionId) selectedCollectionId = null
+                                pendingDeleteCollectionId = null
+                                collectionDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                collectionDialogError = failure.message ?: "Could not delete collection."
+                            }
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeleteCollectionId = null
+                    collectionDialogError = null
+                }) { Text("Cancel") }
             }
         )
     }
@@ -353,9 +510,16 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
     val sessions by repository.sessionsFlow().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var showNewNote by remember { mutableStateOf(false) }
+    var showSessionDialog by remember { mutableStateOf(false) }
+    var sessionTitle by remember { mutableStateOf("") }
+    var editingSessionId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteSessionId by remember { mutableStateOf<String?>(null) }
+    var sessionDialogError by remember { mutableStateOf<String?>(null) }
     var noteTitle by remember { mutableStateOf("") }
     var noteBody by remember { mutableStateOf("") }
     var editingNoteId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteNoteId by remember { mutableStateOf<String?>(null) }
+    var noteDialogError by remember { mutableStateOf<String?>(null) }
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var sessionActionError by remember { mutableStateOf<String?>(null) }
     val selectedSessionTargetsFlow = remember(selectedSessionId) {
@@ -370,7 +534,14 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Study sessions", style = MaterialTheme.typography.titleMedium)
-            Button(onClick = { scope.launch { repository.createSession() } }) { Text("New session") }
+            Button(
+                onClick = {
+                    editingSessionId = null
+                    sessionTitle = ""
+                    sessionDialogError = null
+                    showSessionDialog = true
+                }
+            ) { Text("New session") }
         }
         if (sessions.isEmpty()) {
             Text("Your ongoing and completed study sessions will appear here.", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -404,8 +575,19 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                                         Icon(Icons.Filled.Stop, contentDescription = "Complete session")
                                     }
                                 }
-                                IconButton(onClick = { scope.launch { repository.deleteSession(session.sessionId) } }) {
+                                IconButton(onClick = {
+                                    pendingDeleteSessionId = session.sessionId
+                                    sessionDialogError = null
+                                }) {
                                     Icon(Icons.Filled.Delete, contentDescription = "Delete session")
+                                }
+                                IconButton(onClick = {
+                                    editingSessionId = session.sessionId
+                                    sessionTitle = session.title
+                                    sessionDialogError = null
+                                    showSessionDialog = true
+                                }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Rename session")
                                 }
                             }
                         }
@@ -497,10 +679,14 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                             editingNoteId = note.noteId
                             noteTitle = note.title
                             noteBody = note.body
+                            noteDialogError = null
                             showNewNote = true
                         },
                         trailingContent = {
-                            IconButton(onClick = { scope.launch { repository.deleteNote(note.noteId) } }) {
+                            IconButton(onClick = {
+                                pendingDeleteNoteId = note.noteId
+                                noteDialogError = null
+                            }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Delete note")
                             }
                         }
@@ -510,6 +696,142 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
         }
     }
 
+    if (showSessionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showSessionDialog = false
+                editingSessionId = null
+                sessionTitle = ""
+                sessionDialogError = null
+            },
+            title = { Text(if (editingSessionId == null) "New study session" else "Rename study session") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = sessionTitle,
+                        onValueChange = { sessionTitle = it },
+                        label = { Text("Session title") },
+                        singleLine = true
+                    )
+                    sessionDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = sessionTitle.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val editingId = editingSessionId
+                                if (editingId == null) {
+                                    selectedSessionId = repository.createSession(sessionTitle)
+                                } else {
+                                    repository.renameSession(editingId, sessionTitle)
+                                }
+                                showSessionDialog = false
+                                editingSessionId = null
+                                sessionTitle = ""
+                                sessionDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                sessionDialogError = failure.message ?: "Could not save the study session."
+                            }
+                        }
+                    }
+                ) { Text(if (editingSessionId == null) "Create" else "Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showSessionDialog = false
+                    editingSessionId = null
+                    sessionTitle = ""
+                    sessionDialogError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingDeleteSessionId?.let { sessionId ->
+        val session = sessions.firstOrNull { it.sessionId == sessionId }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSessionId = null },
+            title = { Text("Delete study session?") },
+            text = {
+                Column {
+                    Text("This removes the session and its saved passage list. Notes, bookmarks and collections are not deleted.")
+                    sessionDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                repository.deleteSession(sessionId)
+                                if (selectedSessionId == sessionId) selectedSessionId = null
+                                pendingDeleteSessionId = null
+                                sessionDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                sessionDialogError = failure.message ?: "Could not delete the study session."
+                            }
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeleteSessionId = null
+                    sessionDialogError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingDeleteNoteId?.let { noteId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteNoteId = null },
+            title = { Text("Delete study note?") },
+            text = {
+                Column {
+                    Text("This permanently deletes the selected note.")
+                    noteDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                repository.deleteNote(noteId)
+                                pendingDeleteNoteId = null
+                                noteDialogError = null
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                noteDialogError = failure.message ?: "Could not delete note."
+                            }
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeleteNoteId = null
+                    noteDialogError = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showNewNote) {
         AlertDialog(
             onDismissRequest = {
@@ -517,12 +839,16 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                 editingNoteId = null
                 noteTitle = ""
                 noteBody = ""
+                noteDialogError = null
             },
             title = { Text(if (editingNoteId == null) "New study note" else "Edit study note") },
             text = {
                 Column {
                     OutlinedTextField(value = noteTitle, onValueChange = { noteTitle = it }, label = { Text("Title") }, singleLine = true)
                     OutlinedTextField(value = noteBody, onValueChange = { noteBody = it }, label = { Text("Note") }, minLines = 3)
+                    noteDialogError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
@@ -530,14 +856,21 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                     enabled = noteTitle.isNotBlank() || noteBody.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            val noteId = editingNoteId
-                            if (noteId == null) repository.createNote(noteTitle, noteBody)
-                            else repository.updateNote(noteId, noteTitle, noteBody)
+                            try {
+                                val noteId = editingNoteId
+                                if (noteId == null) repository.createNote(noteTitle, noteBody)
+                                else repository.updateNote(noteId, noteTitle, noteBody)
+                                editingNoteId = null
+                                noteTitle = ""
+                                noteBody = ""
+                                noteDialogError = null
+                                showNewNote = false
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                noteDialogError = failure.message ?: "Could not save note."
+                            }
                         }
-                        editingNoteId = null
-                        noteTitle = ""
-                        noteBody = ""
-                        showNewNote = false
                     }
                 ) { Text("Save") }
             },
