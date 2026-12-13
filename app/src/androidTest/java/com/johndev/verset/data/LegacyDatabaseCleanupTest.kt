@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 class LegacyDatabaseCleanupTest {
     @Test
     fun removesOldRoomDatabaseWithoutTouchingTheNewDatabase() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.createDeviceProtectedStorageContext()
         val legacy = context.openOrCreateDatabase("verset.db", 0, null)
         legacy.execSQL("CREATE TABLE IF NOT EXISTS legacy_marker (value TEXT NOT NULL)")
         legacy.execSQL("INSERT INTO legacy_marker(value) VALUES ('obsolete')")
