@@ -426,11 +426,24 @@ interface ReadingHistoryDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEvent(event: ReadingEventEntity)
     @Query("""
-        SELECT bookIndexSnapshot AS bookIndex, bookNameSnapshot AS book,
-               CAST(chapterLabel AS INTEGER) AS chapter, openedAt AS viewedAt
-        FROM reading_events ORDER BY openedAt DESC LIMIT :limit
+        SELECT r.bookIndexSnapshot AS bookIndex, r.bookNameSnapshot AS book,
+               CAST(r.chapterLabel AS INTEGER) AS chapter, r.openedAt AS viewedAt
+        FROM reading_events r
+        WHERE r.id = (
+            SELECT latest.id
+            FROM reading_events latest
+            WHERE latest.bookIndexSnapshot = r.bookIndexSnapshot
+            ORDER BY latest.openedAt DESC, latest.id DESC
+            LIMIT 1
+        )
+        ORDER BY r.openedAt DESC, r.id DESC
+        LIMIT :limit
     """)
     fun recentFlow(limit: Int = 30): Flow<List<ReadingHistoryEntry>>
+
+    @Query("SELECT DISTINCT targetId FROM reading_events")
+    suspend fun targetIds(): List<Long>
+
     @Query("DELETE FROM reading_events")
     suspend fun clearAll()
 }

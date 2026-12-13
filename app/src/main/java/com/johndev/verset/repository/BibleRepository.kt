@@ -70,7 +70,15 @@ class BibleRepository(private val db: AppDatabase) {
         }
     }
 
-    suspend fun clearHistory() = db.historyDao().clearAll()
+    suspend fun clearHistory() {
+        db.withTransaction {
+            val formerTargetIds = db.historyDao().targetIds()
+            db.historyDao().clearAll()
+            formerTargetIds.forEach { targetId ->
+                db.studyTargetDao().deleteIfUnreferenced(targetId)
+            }
+        }
+    }
 
     suspend fun searchVerses(
         query: String,

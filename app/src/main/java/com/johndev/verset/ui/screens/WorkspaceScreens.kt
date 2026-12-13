@@ -18,6 +18,9 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -36,6 +39,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,55 +54,255 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.CollectionItemView
+import com.johndev.verset.data.ReadingHistoryEntry
+import com.johndev.verset.data.VerseTagEntry
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
+import kotlin.random.Random
 
 @Composable
 fun ExploreScreen(
     repository: BibleRepository,
-    onOpenBook: (Int) -> Unit
+    onOpenPassage: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
     val books by repository.booksFlow().collectAsState(initial = emptyList())
+    val entries by repository.allEntriesFlow().collectAsState(initial = emptyList())
+    val tags by repository.tagsFlow().collectAsState(initial = emptyList())
+    val history by repository.historyFlow().collectAsState(initial = emptyList())
+    var shuffleSeed by rememberSaveable { mutableStateOf(0) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    var clearHistoryError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+    // Use the device's local calendar day so the selection changes at local
+    // midnight, not at an arbitrary UTC boundary.
+    val todayKey = remember {
+        Calendar.getInstance().let { calendar ->
+            calendar.get(Calendar.YEAR) * 1_000L + calendar.get(Calendar.DAY_OF_YEAR)
+        }
+    }
+    val picked: VerseTagEntry? = remember(entries, shuffleSeed, todayKey) {
+        if (entries.isEmpty()) {
+            null
+        } else {
+            val seed = if (shuffleSeed == 0) todayKey else todayKey * 1_000L + shuffleSeed
+            entries[Random(seed).nextInt(entries.size)]
+        }
+    }
+    val pickedTagName = picked?.let { entry -> tags.firstOrNull { it.id == entry.tagId }?.name }
+    val pickedBookIndex = picked?.let { entry ->
+        val candidate = books.firstOrNull {
+            it.name.equals(entry.book, ignoreCase = true)
+        }?.bookIndex ?: (entry.verseId / 1_000_000L).toInt()
+        candidate.takeIf { index -> books.any { it.bookIndex == index } }
+    }
+    val oldTestamentBooks = remember(books) { books.filter { it.testament == "OT" } }
+    val newTestamentBooks = remember(books) { books.filter { it.testament == "NT" } }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp)
+    ) {
+        item {
             Text(
                 "Browse the canon. Passage relationships will appear here as verified study resources are installed.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
             )
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                Text(
-                    "OLD TESTAMENT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-            }
-            items(books.filter { it.testament == "OT" }, key = { it.bookIndex }) { book ->
-                BookListItem(book, onOpenBook)
-            }
-            item {
-                Text(
-                    "NEW TESTAMENT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-            }
-            items(books.filter { it.testament == "NT" }, key = { it.bookIndex }) { book ->
-                BookListItem(book, onOpenBook)
+
+        item {
+            Text(
+                "Verse of the Day",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+        item {
+            if (picked == null) {
+                Card(Modifier.fillMaxWidth()) {
+                    Text(
+                        "Nothing saved yet. Tag a verse in Read and it will appear here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            } else {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp)) {
+                        pickedTagName?.let { tagName ->
+                            Text(
+                                tagName.uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(Modifier.size(6.dp))
+                        }
+                        Text(
+                            picked.verseText,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                            )
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            "— ${picked.book} ${picked.chapter}:${picked.verse}",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        if (picked.note.isNotBlank()) {
+                            Spacer(Modifier.size(10.dp))
+                            HorizontalDivider()
+                            Spacer(Modifier.size(10.dp))
+                            Text(picked.note, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
             }
         }
+        if (picked != null) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = pickedBookIndex != null,
+                        onClick = {
+                            pickedBookIndex?.let { onOpenPassage(it, picked.chapter, picked.verse) }
+                        }
+                    ) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Read in context")
+                    }
+                    OutlinedButton(onClick = { shuffleSeed++ }) {
+                        Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Shuffle")
+                    }
+                }
+            }
+        }
+
+        if (history.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Recently Read", style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = {
+                        clearHistoryError = null
+                        confirmClearHistory = true
+                    }) { Text("Clear") }
+                }
+            }
+            items(history, key = { it.bookIndex }) { entry ->
+                HistoryRow(entry) {
+                    onOpenPassage(entry.bookIndex, entry.chapter, null)
+                }
+            }
+        }
+
+        item {
+            Text(
+                "OLD TESTAMENT",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
+            )
+        }
+        items(oldTestamentBooks, key = { it.bookIndex }) { book ->
+            BookListItem(book) { onOpenPassage(it, 1, null) }
+        }
+        item {
+            Text(
+                "NEW TESTAMENT",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
+            )
+        }
+        items(newTestamentBooks, key = { it.bookIndex }) { book ->
+            BookListItem(book) { onOpenPassage(it, 1, null) }
+        }
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear reading history?") },
+            text = {
+                Column {
+                    Text("This only clears Recently Read history. Your tags, notes, bookmarks, highlights, collections and study sessions are not affected.")
+                    clearHistoryError?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                // Clear is a history-only operation. The repository
+                                // removes only targets no personal record still owns.
+                                repository.clearHistory()
+                                clearHistoryError = null
+                                confirmClearHistory = false
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                clearHistoryError = failure.message ?: "Could not clear reading history."
+                            }
+                        }
+                    }
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
+@Composable
+private fun HistoryRow(entry: ReadingHistoryEntry, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.History,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text("${entry.book} ${entry.chapter}", modifier = Modifier.weight(1f))
+        Text(
+            DateFormat.getDateInstance(DateFormat.SHORT).format(Date(entry.viewedAt)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary
+        )
+    }
+}
 @Composable
 private fun BookListItem(book: BookMeta, onOpenBook: (Int) -> Unit) {
     androidx.compose.material3.ListItem(
@@ -621,6 +825,16 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                                 scope.launch {
                                     sessionActionError = null
                                     try {
+                                        val selectedSession = sessions.firstOrNull {
+                                            it.sessionId == sessionId
+                                        } ?: error("Study session no longer exists.")
+                                        if (selectedSession.status == "completed") {
+                                            check(sessions.none { it.status == "active" }) {
+                                                "Pause the active session before reviewing a completed study."
+                                            }
+                                        } else if (selectedSession.status == "paused") {
+                                            repository.resumeSession(sessionId)
+                                        }
                                         repository.setCurrentTarget(
                                             sessionId,
                                             StudyTargetInput(
