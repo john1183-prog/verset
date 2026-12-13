@@ -162,6 +162,30 @@ class StudyRepositoryTest {
                 referenceSchemeId = "scheme-one"
             )
             repository.addBookmark(original)
+
+            val partialTarget = StudyTargetInput(
+                targetKey = "identity:enrichment",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16"
+            )
+            repository.addBookmark(partialTarget)
+            val enrichedTarget = partialTarget.copy(
+                textSnapshot = "For God so loved the world",
+                editionId = "edition-one",
+                referenceSchemeId = "scheme-one",
+                bookKey = "JHN",
+                bookIndexSnapshot = 42,
+                bookNameSnapshot = "John",
+                chapterLabel = "3",
+                startVerseLabel = "16"
+            )
+            repository.addBookmark(enrichedTarget)
+            val persistedEnriched = requireNotNull(database.studyTargetDao().byKey(partialTarget.targetKey))
+            assertEquals("A later richer reference should fill a missing text snapshot", enrichedTarget.textSnapshot, persistedEnriched.textSnapshot)
+            assertEquals("A later richer reference should fill missing edition metadata", enrichedTarget.editionId, persistedEnriched.editionId)
+            assertEquals("A later richer reference should fill missing book metadata", enrichedTarget.bookKey, persistedEnriched.bookKey)
+            assertEquals("A later richer reference should fill missing chapter metadata", enrichedTarget.chapterLabel, persistedEnriched.chapterLabel)
+
             val conflictingType = original.copy(targetType = "topic")
             assertTrue(
                 "A stable target key cannot be silently reused for another object type",
