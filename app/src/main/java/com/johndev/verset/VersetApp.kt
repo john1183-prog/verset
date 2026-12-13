@@ -5,6 +5,7 @@ import android.util.Log
 import com.johndev.verset.data.AppDatabase
 import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.BibleLoader
+import com.johndev.verset.data.LegacyDatabaseCleanup
 import com.johndev.verset.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,8 @@ class VersetApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The old Room v3 database is intentionally retired, not migrated.
+        LegacyDatabaseCleanup.deleteLegacyDatabase(this)
         db = AppDatabase.get(this)
 
         // Cancel any periodic work scheduled by an older app installation.
