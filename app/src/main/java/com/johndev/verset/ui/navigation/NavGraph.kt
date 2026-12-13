@@ -9,6 +9,9 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
@@ -17,10 +20,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
@@ -38,6 +44,9 @@ import com.johndev.verset.ui.screens.ReaderScreen
 import com.johndev.verset.ui.screens.ScriptureSearchScreen
 import com.johndev.verset.ui.screens.SettingsScreen
 import com.johndev.verset.ui.screens.parseReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private data class Tab(
     val route: String,
@@ -64,12 +73,26 @@ fun VersetNavGraph(
     val books by repository.booksFlow().collectAsState(initial = emptyList())
     var pendingJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var pendingJumpVerse by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    var resumePromptChecked by rememberSaveable { mutableStateOf(false) }
+    var resumeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var resumeActionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (!resumePromptChecked) {
+            val latestResumable = studyRepository.sessionsFlow().first()
+                .filter { it.status == "active" || it.status == "paused" }
+                .maxByOrNull { it.updatedAt }
+            resumeSessionId = latestResumable?.sessionId
+            resumePromptChecked = true
+        }
+    }
 
     fun openReader(bookIndex: Int, chapter: Int, verse: Int? = null) {
         pendingJump = bookIndex to chapter
         pendingJumpVerse = verse
         navController.navigate("reader") {
-            popUpTo("explore") { saveState = true }
+            popUpTo("reader") { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
@@ -101,6 +124,13 @@ fun VersetNavGraph(
                     navigationIcon = {
                         IconButton(onClick = { navController.popBackStack() }) {
                             Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            navController.navigate("search") { launchSingleTop = true }
+                        }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
                     }
                 )
@@ -137,7 +167,7 @@ fun VersetNavGraph(
                             selected = selectedRoute == tab.route,
                             onClick = {
                                 navController.navigate(tab.route) {
-                                    popUpTo("explore") { saveState = true }
+                                    popUpTo("reader") { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
                                 }
@@ -152,7 +182,7 @@ fun VersetNavGraph(
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = "explore",
+            startDestination = "reader",
             modifier = Modifier.padding(padding)
         ) {
             composable("explore") {
@@ -207,5 +237,80 @@ fun VersetNavGraph(
                 )
             }
         }
+            if (resumePromptChecked && resumeSessionId != null) {
+                val candidate = resumeSessionId
+                AlertDialog(
+                    onDismissRequest = { },
+                    title = { Text("Resume your last study?") },
+                    text = {
+                        androidx.compose.foundation.layout.Column {
+                            Text("Continue the previous session, or start a fresh reading session.")
+                            resumeActionError?.let {
+                                Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                candidate?.let { sessionId ->
+                                    scope.launch {
+                                        resumeActionError = null
+                                        try {
+                                            studyRepository.resumeSession(sessionId)
+                                            val session = studyRepository.sessionsFlow().first()
+                                                .firstOrNull { it.sessionId == sessionId }
+                                            val reference = session?.currentReference
+                                                ?: studyRepository.sessionTargetsFlow(sessionId).first().firstOrNull()?.referenceSnapshot
+                                            val match = reference?.let {
+                                                val availableBooks = repository.booksFlow().first { it.isNotEmpty() }
+                                                parseReference(it, availableBooks)
+                                            }
+                                            resumeSessionId = null
+                                            if (match != null) {
+                                                openReader(match.book.bookIndex, match.chapter, match.verse)
+                                            } else {
+                                                navController.navigate("my_study") {
+                                                    popUpTo("reader") { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Exception) {
+                                            resumeActionError = failure.message ?: "Could not resume the study session."
+                                        }
+                                    }
+                                }
+                            }
+                        ) { Text("Continue previous session") }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                candidate?.let { sessionId ->
+                                    scope.launch {
+                                        try {
+                                            val session = studyRepository.sessionsFlow().first()
+                                                .firstOrNull { it.sessionId == sessionId }
+                                            if (session?.status == "active") {
+                                                studyRepository.pauseSession(sessionId)
+                                            }
+                                            resumeSessionId = null
+                                            resumeActionError = null
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Exception) {
+                                            resumeActionError = failure.message ?: "Could not start fresh."
+                                        }
+                                    }
+                                } ?: run { resumeSessionId = null }
+                            }
+                        ) { Text("Start fresh") }
+                    }
+                )
+            }
+
     }
 }
