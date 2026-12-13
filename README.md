@@ -92,3 +92,6 @@ The v2 database architecture and initial implementation are under active verific
 ## Licence
 
 The project licence has not yet been specified.
+
+
+Reader-side tag assignments resolve through stable passage target keys rather than the temporary numeric verse UI key. The Library exposes collection contents and removal, and My Study exposes session passage lists and note editing. These additions remain subject to CI and physical-device verification.
