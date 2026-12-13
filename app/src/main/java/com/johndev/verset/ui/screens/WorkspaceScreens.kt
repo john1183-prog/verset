@@ -187,7 +187,9 @@ fun ScriptureSearchScreen(
 @Composable
 fun LibraryScreen(
     repository: StudyRepository,
-    onOpenReference: (String) -> Unit
+    bibleRepository: BibleRepository,
+    onOpenReference: (String) -> Unit,
+    onOpenChapter: (bookIndex: Int, chapter: Int) -> Unit
 ) {
     val bookmarks by repository.bookmarksFlow().collectAsState(initial = emptyList())
     val highlights by repository.highlightsFlow().collectAsState(initial = emptyList())
@@ -204,7 +206,7 @@ fun LibraryScreen(
 
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
-            listOf("Bookmarks", "Highlights", "Collections").forEachIndexed { index, label ->
+            listOf("Bookmarks", "Highlights", "Collections", "Tags").forEachIndexed { index, label ->
                 Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
             }
         }
@@ -237,7 +239,7 @@ fun LibraryScreen(
                     )
                 }
             }
-            else -> {
+            2 -> {
                 if (selectedCollectionId != null) {
                     val selectedCollection = collections.firstOrNull { it.collectionId == selectedCollectionId }
                     Row(
@@ -304,6 +306,13 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
+            else -> {
+                // Keep the established tag browser, merging, editing and export tools reachable.
+                MyVersesScreen(
+                    repository = bibleRepository,
+                    onReadInContext = onOpenChapter
+                )
             }
         }
     }

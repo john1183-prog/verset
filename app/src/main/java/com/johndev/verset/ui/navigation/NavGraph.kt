@@ -175,11 +175,18 @@ fun VersetNavGraph(
                 )
             }
             composable("library") {
-                LibraryScreen(studyRepository) { reference ->
-                    parseReference(reference, books)?.let { match ->
-                        openReader(match.book.bookIndex, match.chapter, match.verse)
+                LibraryScreen(
+                    repository = studyRepository,
+                    bibleRepository = repository,
+                    onOpenReference = { reference ->
+                        parseReference(reference, books)?.let { match ->
+                            openReader(match.book.bookIndex, match.chapter, match.verse)
+                        }
+                    },
+                    onOpenChapter = { bookIndex, chapter ->
+                        openReader(bookIndex, chapter)
                     }
-                }
+                )
             }
             composable("my_study") {
                 MyStudyScreen(studyRepository) { reference ->
