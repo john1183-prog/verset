@@ -1,8 +1,10 @@
+> **Current implementation decision:** The product owner approved a clean-start Room v2 redesign and accepted loss of old v3 local data. V3 migration fixtures and old-record migration are not delivery gates. New v2 data still requires integrity, offline persistence and tested backup/restore. Implementation is isolated on [redesign/database-v2](https://github.com/john1183-prog/verset/tree/redesign/database-v2); no merge into main is authorized.
+
 # Verset Consolidated Implementation Plan
 
-**Status:** Proposed sequence; not implementation authorization  
-**Version:** 1.0  
-**Recorded:** 2026-12-12  
+**Status:** Implementation underway on isolated branch `redesign/database-v2`; workspace UI migration pending  
+**Version:** 1.1  
+**Recorded:** 2026-12-12, updated 2026-12-13  
 **Design branch:** `docs/workspace-ux-spec-v1`  
 **Application baseline:** `main` at `47e3625709feb51ba87d03c729b50fd3baf676b1`
 

@@ -1,3 +1,5 @@
+> **Decision update, 2026-12-13:** The product owner approved replacing the v3 database with a clean-start v2 database and accepted loss of old v3 local records. No v3-to-v2 data migration, v3 migration fixture, or old-data preservation gate is required for this redesign. Any conflicting v3 migration instructions below are superseded for this project. Fresh v2 schema integrity, resource rollback, personal-data correctness, backup/restore, search, performance, offline and release checks remain applicable. See [DECISIONS_2026-12-13.md](DECISIONS_2026-12-13.md) and the [v2 database architecture](https://github.com/john1183-prog/verset/blob/redesign/database-v2/docs/product/DATABASE_ARCHITECTURE_V2.md).
+
 # Verset Migration and Verification Plan
 
 **Status:** Proposed engineering contract; design only  

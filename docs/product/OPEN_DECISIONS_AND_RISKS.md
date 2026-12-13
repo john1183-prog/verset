@@ -1,7 +1,7 @@
 # Verset Open Decisions and Risk Register
 
-**Status:** Living review register; design only  
-**Recorded:** 2026-12-12  
+**Status:** Living review register; design and implementation tracking  
+**Recorded:** 2026-12-12, updated 2026-12-13  
 **Branch:** `docs/workspace-ux-spec-v1`
 
 This register separates decisions already made from matters that require evidence or product-owner approval. An unresolved item is not permission to invent a source, alter data semantics, or ship a placeholder as verified content.
@@ -22,9 +22,11 @@ This register separates decisions already made from matters that require evidenc
 | Scripture relationships | Human-curated or transparent deterministic sources only |
 | AI | No AI-generated Scripture relationship or interpretive claims |
 | Offline | Reading and installed-resource study remain offline |
-| Migration | Preserve v3 user data; no destructive fallback |
+| Migration | Clean-start v2 database; loss of old v3 local records explicitly accepted |
 | Sync | Optional; no expansion until versioning, tombstones, and conflict rules are proven |
 | Graph | Bounded, on-demand, deterministic 2D first; lower-level renderer only if measured necessary |
+
+The database reset is no longer an open decision. The product owner approved a clean-start v2 database and accepted loss of old v3 local records on 2026-12-13. See [DECISIONS_2026-12-13.md](DECISIONS_2026-12-13.md).
 
 ## 2. Decisions requiring product-owner approval
 
@@ -86,7 +88,7 @@ Candidate resources mentioned during research planning are leads only, not appro
 
 | Risk | Impact | Mitigation / release gate |
 |---|---|---|
-| Legacy tag notes or sync fields lost in migration | Critical | Real v3 fixture, field-by-field assertions, backup and rollback test |
+| New v2 personal records lost or corrupted | Critical | Room transactions, stable identities, repository tests and versioned backup/restore before release |
 | Incorrect cross-translation mapping | Critical | Explicit mapping dataset; unavailable state when ambiguous |
 | Unlicensed Bible/reference content | Critical | Source/revision/license/attribution review before bundling |
 | Unsupported relationship shown as fact | Critical | Provenance required by schema and UI; reject incomplete records |

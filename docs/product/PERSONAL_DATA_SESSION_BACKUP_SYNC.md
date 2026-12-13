@@ -1,3 +1,5 @@
+> **Clean-start decision, 2026-12-13:** Existing v3 local notes, tags, entries and reading history do not need to be migrated into v2. The product owner explicitly accepted that loss for this redesign. The contracts below apply to records created in v2 and to future explicit import/restore features. This does not authorize silently discarding new v2 personal data. Backup/restore remains a production-readiness requirement.
+
 # Verset Personal Data, Session, Backup, and Sync Contract
 
 **Status:** Proposed data contract; design only  
