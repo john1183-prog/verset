@@ -427,6 +427,11 @@ class StudyRepositoryTest {
             val assignment = repository.entriesForTarget(target.targetKey).first().single()
             assertEquals(tag.id, assignment.tagId)
             assertEquals("Read the surrounding chapter.", assignment.note)
+            assertEquals(
+                "Compatibility UI projections should derive their temporary numeric key from the stable target snapshot",
+                42_003_016L,
+                assignment.verseId
+            )
 
             val storedTarget = requireNotNull(database.studyTargetDao().byKey(target.targetKey))
             assertEquals("Stable target identity must not depend on the old numeric verse formula", null, storedTarget.legacyReferenceId)

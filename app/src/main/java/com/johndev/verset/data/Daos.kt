@@ -311,7 +311,7 @@ interface TagAssignmentDao {
 @Dao
 interface VerseTagEntryDao {
     @Query("""
-        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId,
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000 + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000 + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId,
                COALESCE(st.bookNameSnapshot, '') AS book,
                CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
                CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
@@ -328,7 +328,7 @@ interface VerseTagEntryDao {
     fun allEntriesFlow(): Flow<List<VerseTagEntry>>
 
     @Query("""
-        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000 + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000 + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
                CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
                CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
                COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
@@ -345,7 +345,7 @@ interface VerseTagEntryDao {
     fun entriesForTag(tagId: Long): Flow<List<VerseTagEntry>>
 
     @Query("""
-        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000 + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000 + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
                CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
                CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
                COALESCE(st.textSnapshot, '') AS verseText, t.id AS tagId,
@@ -362,7 +362,7 @@ interface VerseTagEntryDao {
     fun entriesForVerse(verseId: Long): Flow<List<VerseTagEntry>>
 
     @Query("""
-        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, 0) AS verseId,
+        SELECT ta.id AS id, COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000 + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000 + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId,
                COALESCE(st.bookNameSnapshot, '') AS book,
                CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
                CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
