@@ -25,6 +25,7 @@ class BibleBootstrapTest {
             BibleLoadState.isLoading.first { isLoading -> !isLoading }
         }
 
+        assertEquals("Bible bootstrap should not fail silently", null, BibleLoadState.errorMessage.value)
         val database = app.db
         val release = database.resourceDao().activeRelease(BibleResourceIds.KJV_RESOURCE)
         assertNotNull("A verified KJV release must be active after bootstrap", release)

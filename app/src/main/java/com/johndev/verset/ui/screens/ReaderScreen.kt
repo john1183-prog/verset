@@ -176,6 +176,7 @@ fun ReaderScreen(
 
     val referenceMatch = remember(searchQuery, books) { parseReference(searchQuery, books) }
     val isLoadingBible by com.johndev.verset.data.BibleLoadState.isLoading.collectAsState()
+    val bibleLoadError by com.johndev.verset.data.BibleLoadState.errorMessage.collectAsState()
 
     // Scroll-to + temporary highlight when arriving via search/reference jump
     var scrollToVerse by remember { mutableStateOf<Int?>(null) }
@@ -312,6 +313,43 @@ fun ReaderScreen(
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
                         Text("Setting up your Bible for the first time…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (bibleLoadError != null) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "The Bible data could not be prepared.",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Check that you have enough free storage, then retry the local installation.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    com.johndev.verset.data.BibleLoader.loadIfNeeded(
+                                        context,
+                                        com.johndev.verset.data.AppDatabase.get(context),
+                                        prefs
+                                    )
+                                } catch (error: Exception) {
+                                    com.johndev.verset.data.BibleLoadState.setError(
+                                        error.message ?: "Unknown resource installation error"
+                                    )
+                                }
+                            }
+                        }
+                    }) {
+                        Text("Retry setup")
                     }
                 }
             } else {

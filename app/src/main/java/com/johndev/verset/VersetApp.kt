@@ -28,6 +28,7 @@ class VersetApp : Application() {
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db, Prefs(this@VersetApp))
             } catch (error: Exception) {
+                BibleLoadState.setError(error.message ?: "Unknown resource installation error")
                 Log.e("VersetApp", "Bible resource initialization failed", error)
             }
         }
