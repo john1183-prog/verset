@@ -238,3 +238,42 @@ This follow-up supersedes the earlier interpretation that plugin resolution was 
 ### Updated Phase 0 assessment
 
 Remote repository and CI evidence is stronger, but Phase 0 remains open. The baseline application does not currently compile in CI. A local build, real Room v3 fixture, and device regression evidence are still missing. Phase 1 remains blocked until the baseline build blocker is repaired and the actual v3 database fixture is captured; otherwise new tests could merely codify a broken baseline or fabricate migration assumptions.
+
+
+### CI follow-up: isolated build corrections (2026-12-13)
+
+The source-level blockers identified above were corrected on a dedicated branch based directly on the recorded main baseline. The fixes were intentionally limited to compiler errors and did not alter database declarations, migrations, dependencies, assets, sync code, or runtime features.
+
+| Commit | File | Change |
+|---|---|---|
+| `b9a0991c600845c922ccef916b122c5bcf387168` | `app/src/main/java/com/johndev/verset/ui/screens/SearchPanel.kt` | Added the missing closing brace for the chapter-search branch |
+| `62c71e090870f2dac7582a726e73f4dac1244b27` | `app/src/main/java/com/johndev/verset/ui/screens/MyVersesScreen.kt` | Added the missing `androidx.compose.ui.Alignment` import |
+
+The intermediate build after the SearchPanel correction exposed two additional compiler diagnostics in `MyVersesScreen.kt` (unresolved reference `Alignment` at lines 164 and 451). The import correction addressed both. The final branch comparison against baseline `47e3625709feb51ba87d03c729b50fd3baf676b1` reports exactly two files changed, one line added in each, zero deletions, and two commits ahead. No other source files changed in this correction branch.
+
+### Successful CI evidence
+
+- Workflow: Android CI, run #64, run ID `49067668278`.
+- Tested commit: `62c71e090870f2dac7582a726e73f4dac1244b27`.
+- Job conclusion: success.
+- `Build debug APK`: success.
+- `Upload APK`: success.
+- Uploaded artifact: `verset-debug-apk`, 24,149,488 bytes.
+- Artifact SHA-256 reported by GitHub: `e555109e8d7381d1d921bc08494a92f571db98f7219c7bed6c04698dbe613d71`.
+- Run URL: https://github.com/john1183-prog/verset/actions/runs/49067668278
+
+This proves that the corrected source at the tested commit compiles and the workflow uploads its debug APK. The workflow does not run unit or instrumentation tests. The artifact was not installed or exercised on a physical device as part of this remote check.
+
+The correction branch is `fix/my-verses-alignment-import`. It remains separate from `main`; the main branch still points to `47e3625709feb51ba87d03c729b50fd3baf676b1`. The fixes have not been merged. Do not report main as build-green. For Phase 0 database capture, the corrected APK can be used as a test harness because the two changes are syntax/import-only and the Room declarations remain unchanged; the resulting fixture must identify tested source commit `62c71e0`, not mislabel itself as a build from the unmodified main commit.
+
+### Revised Phase 0 assessment
+
+Remote source inventory and CI compilation blocker diagnosis are complete. A corrected, isolated revision now builds and packages successfully in GitHub Actions. Phase 0 is still open because the following evidence is absent:
+
+- A locally captured database created by the app, with its SQLite `user_version` and actual schema verified.
+- A sanitized fixture containing only synthetic tags, notes and history.
+- A recorded regression pass on a physical device or emulator.
+- Startup, search, memory, idle/battery and thermal observations on the target device class.
+- A reproducible local build record, including the actual toolchain and dependency-resolution conditions.
+
+Phase 1 test-infrastructure and schema work therefore remain blocked. The next evidence-producing action is to install the exact successful debug artifact on an isolated test installation, populate it with synthetic records, and capture the Room database plus device/environment metadata. Do not uninstall or clear an installation containing personal data to make this capture possible.
