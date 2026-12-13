@@ -34,6 +34,8 @@ data class ResourceReleaseEntity(
     val version: String,
     val sourceRevision: String? = null,
     val payloadSha256: String? = null,
+    /** SHA-256 of ordered passage stable keys and text stored in SQLite. */
+    val contentSha256: String? = null,
     val installedAt: Long,
     val isVerified: Boolean = false,
     val isActive: Boolean = false
