@@ -128,8 +128,12 @@ fun PassageStudyDialog(
                             onClick = {
                                 scope.launch {
                                     try {
-                                        repository.addToCollection(collection.collectionId, target)
-                                        feedback = "Added to ${collection.name}."
+                                        val added = repository.addToCollection(collection.collectionId, target)
+                                        feedback = if (added) {
+                                            "Added to ${collection.name}."
+                                        } else {
+                                            "Passage is already in ${collection.name}."
+                                        }
                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                         throw cancelled
                                     } catch (failure: Exception) {
@@ -156,9 +160,12 @@ fun PassageStudyDialog(
                         val name = collectionName.trim()
                         scope.launch {
                             try {
-                                val collectionId = repository.createCollection(name)
-                                repository.addToCollection(collectionId, target)
-                                feedback = "Passage added to $name."
+                                val added = repository.createCollectionWithTarget(name, target)
+                                feedback = if (added) {
+                                    "Passage added to $name."
+                                } else {
+                                    "Passage is already in $name."
+                                }
                                 collectionName = ""
                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                 throw cancelled

@@ -498,6 +498,28 @@ class StudyRepository(private val db: AppDatabase) {
         }
     }
 
+    /** Creates or reuses a collection and adds its first passage in one transaction. */
+    suspend fun createCollectionWithTarget(name: String, target: StudyTargetInput): Boolean {
+        val normalized = normalizeName(name)
+        val normalizedKey = normalized.lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        return db.withTransaction {
+            val collection = db.studyCollectionDao().byNormalizedName(normalizedKey)
+            val collectionId = if (collection != null) {
+                collection.collectionId
+            } else {
+                val id = UUID.randomUUID().toString()
+                db.studyCollectionDao().insert(
+                    StudyCollectionEntity(id, normalized, normalizedKey, null, now, now)
+                )
+                db.studyCollectionDao().byId(id)?.collectionId
+                    ?: error("Collection could not be persisted")
+            }
+            val targetId = ensureTarget(target, now)
+            addTargetToCollectionInsideTransaction(collectionId, targetId, now)
+        }
+    }
+
     suspend fun renameCollection(collectionId: String, name: String, description: String?) {
         val normalized = normalizeName(name)
         val normalizedKey = normalized.lowercase(Locale.ROOT)
@@ -522,21 +544,36 @@ class StudyRepository(private val db: AppDatabase) {
         db.studyCollectionDao().deleteById(collectionId)
     }
 
-    suspend fun addToCollection(collectionId: String, target: StudyTargetInput) {
-        db.withTransaction {
+    suspend fun addToCollection(collectionId: String, target: StudyTargetInput): Boolean {
+        return db.withTransaction {
             check(db.studyCollectionDao().byId(collectionId) != null) {
                 "Collection does not exist."
             }
-            val targetId = ensureTarget(target, System.currentTimeMillis())
-            db.studyCollectionDao().addItem(
-                CollectionItemEntity(
-                    collectionId,
-                    targetId,
-                    db.studyCollectionDao().nextPosition(collectionId),
-                    System.currentTimeMillis()
-                )
-            )
+            val now = System.currentTimeMillis()
+            val targetId = ensureTarget(target, now)
+            addTargetToCollectionInsideTransaction(collectionId, targetId, now)
         }
+    }
+
+    private suspend fun addTargetToCollectionInsideTransaction(
+        collectionId: String,
+        targetId: Long,
+        now: Long
+    ): Boolean {
+        val inserted = db.studyCollectionDao().addItem(
+            CollectionItemEntity(
+                collectionId,
+                targetId,
+                db.studyCollectionDao().nextPosition(collectionId),
+                now
+            )
+        ) > 0
+        if (inserted) {
+            db.studyCollectionDao().byId(collectionId)?.let { collection ->
+                db.studyCollectionDao().update(collection.copy(updatedAt = now))
+            }
+        }
+        return inserted
     }
 
     suspend fun removeFromCollection(collectionId: String, targetKey: String) {

@@ -74,9 +74,9 @@ class StudyRepositoryTest {
                 }.isFailure
             )
             repository.renameCollection(otherCollectionId, "Other Study", null)
-            repository.addToCollection(collectionId, john316)
-            repository.addToCollection(collectionId, romans58)
-            repository.addToCollection(collectionId, john316)
+            assertTrue(repository.addToCollection(collectionId, john316))
+            assertTrue(repository.addToCollection(collectionId, romans58))
+            assertFalse("Duplicate collection entries should be reported as unchanged", repository.addToCollection(collectionId, john316))
             assertEquals(2, repository.collectionItemsFlow(collectionId).first().size)
             assertEquals(2, repository.collectionsFlow().first().single { it.collectionId == collectionId }.itemCount)
 
@@ -389,6 +389,46 @@ class StudyRepositoryTest {
             assertNotEquals(null, repository.readingPositionFlow("verset.edition.kjv-bundled").first())
             repository.deleteSession(secondSessionId)
             assertTrue(repository.sessionsFlow().first().isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun createCollectionWithTargetIsAtomicAndIdempotent() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val target = StudyTargetInput(
+                targetKey = "collection-atomic:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world"
+            )
+
+            assertTrue(repository.createCollectionWithTarget("Gospel promises", target))
+            val collectionId = repository.createCollection(" gospel   promises ")
+            assertEquals(
+                listOf("John 3:16"),
+                repository.collectionItemsFlow(collectionId).first().map { it.referenceSnapshot }
+            )
+            assertFalse(repository.createCollectionWithTarget("Gospel promises", target))
+            assertEquals(1, repository.collectionsFlow().first().count { it.name == "Gospel promises" })
+
+            val invalidTarget = StudyTargetInput("", "passage", "Invalid target")
+            assertTrue(
+                "A failed first-passage insert must fail the whole collection transaction",
+                runCatching {
+                    repository.createCollectionWithTarget("Must roll back", invalidTarget)
+                }.isFailure
+            )
+            assertFalse(
+                "A collection must not remain after its atomic first-passage insert fails",
+                repository.collectionsFlow().first().any { it.name == "Must roll back" }
+            )
         } finally {
             database.close()
         }
