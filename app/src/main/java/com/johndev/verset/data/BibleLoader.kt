@@ -33,15 +33,32 @@ object BibleLoader {
     private data class SourceVerse(val bookIndex: Int, val chapter: Int, val verse: Int, val text: String)
 
     suspend fun loadIfNeeded(context: Context, db: AppDatabase, @Suppress("UNUSED_PARAMETER") prefs: Prefs) {
-        if (db.resourceDao().hasActiveVerifiedRelease(RESOURCE_ID)) {
-            BibleLoadState.setLoading(false)
-            return
-        }
-
         BibleLoadState.setLoading(true)
         try {
-            val expectedHash = sha256Asset(context, "kjv_verses.json")
-            val releaseId = "verset.kjv.bundle." + expectedHash.take(24)
+            val expectedVerseHash = sha256Asset(context, "kjv_verses.json")
+            val expectedBooksHash = sha256Asset(context, "kjv_books.json")
+            val releaseHash = sha256Text(
+                "kjv_verses.json:$expectedVerseHash\nkjv_books.json:$expectedBooksHash"
+            )
+            val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
+
+            val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
+            if (activeRelease?.releaseId == releaseId) return
+
+            // Reuse an already verified inactive release when the bundled bytes match.
+            val existingRelease = db.resourceDao().releaseById(releaseId)
+            if (existingRelease != null) {
+                val existingCount = db.resourceDao().textUnitCount(releaseId)
+                if (existingRelease.isVerified && existingCount > 0) {
+                    db.withTransaction {
+                        db.resourceDao().deactivateReleases(RESOURCE_ID)
+                        db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
+                    }
+                    return
+                }
+                db.withTransaction { db.resourceDao().deleteRelease(releaseId) }
+            }
+
             val booksArray = JSONArray(
                 context.assets.open("kjv_books.json").bufferedReader().use { it.readText() }
             )
@@ -77,8 +94,8 @@ object BibleLoader {
                 )
                 db.resourceDao().insertRelease(
                     ResourceReleaseEntity(
-                        releaseId, RESOURCE_ID, "bundle-sha256-$expectedHash",
-                        payloadSha256 = expectedHash,
+                        releaseId, RESOURCE_ID, "bundle-sha256-$releaseHash",
+                        payloadSha256 = releaseHash,
                         installedAt = System.currentTimeMillis()
                     )
                 )
@@ -132,16 +149,22 @@ object BibleLoader {
 
                 suspend fun flushBatch() {
                     if (records.isEmpty()) return
-                    val ids = db.verseDao().insertPassageAnchors(anchors)
-                    check(ids.size == records.size) { "Anchor insert count mismatch" }
+                    db.verseDao().insertPassageAnchors(anchors)
+                    val idsByKey = db.verseDao()
+                        .passageIdsByStableKeys(anchors.map { it.stableKey })
+                        .associate { it.stableKey to it.id }
+                    check(idsByKey.size == records.size) { "Passage anchor lookup count mismatch" }
+
                     val textUnits = ArrayList<TextUnitEntity>(records.size)
-                    records.forEachIndexed { i, row ->
+                    records.forEach { row ->
                         val bookKey = bookKeys[row.bookIndex]
                         val stableKey = "$EDITION_ID:$SCHEME_ID:$bookKey:${row.chapter}:${row.verse}"
+                        val anchorId = idsByKey[stableKey]
+                            ?: error("Missing passage anchor after insert: $stableKey")
                         textUnits += TextUnitEntity(
                             stableUnitKey = "$releaseId:$stableKey",
                             resourceReleaseId = releaseId,
-                            passageAnchorId = ids[i],
+                            passageAnchorId = anchorId,
                             unitType = "verse",
                             text = row.text,
                             sequence = sequence++
@@ -217,7 +240,7 @@ object BibleLoader {
                 flushBatch()
 
                 val actualHash = parserDigest.digest().toHex()
-                check(actualHash == expectedHash) { "KJV asset changed while importing" }
+                check(actualHash == expectedVerseHash) { "KJV asset changed while importing" }
                 val importedCount = db.verseDao().countForRelease(releaseId)
                 check(importedCount > 0) { "No text units imported" }
                 check(importedCount == sequence) {
@@ -227,8 +250,8 @@ object BibleLoader {
                 db.resourceDao().deactivateReleases(RESOURCE_ID)
                 db.resourceDao().updateRelease(
                     ResourceReleaseEntity(
-                        releaseId, RESOURCE_ID, "bundle-sha256-$expectedHash",
-                        payloadSha256 = expectedHash,
+                        releaseId, RESOURCE_ID, "bundle-sha256-$releaseHash",
+                        payloadSha256 = releaseHash,
                         installedAt = System.currentTimeMillis(),
                         isVerified = true,
                         isActive = true
@@ -242,6 +265,11 @@ object BibleLoader {
             BibleLoadState.setLoading(false)
         }
     }
+
+    private fun sha256Text(value: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .toHex()
 
     private fun sha256Asset(context: Context, name: String): String {
         val digest = MessageDigest.getInstance("SHA-256")

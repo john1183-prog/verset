@@ -17,6 +17,11 @@ data class Verse(
     val passageKey: String = ""
 )
 
+data class PassageAnchorIdProjection(
+    val stableKey: String,
+    val id: Long
+)
+
 data class BookMeta(
     val bookIndex: Int,
     val name: String,

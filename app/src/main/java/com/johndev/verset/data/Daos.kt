@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ResourceDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertResource(resource: ResourceEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRelease(release: ResourceReleaseEntity)
@@ -21,6 +21,9 @@ interface ResourceDao {
     suspend fun updateRelease(release: ResourceReleaseEntity)
     @Query("SELECT EXISTS(SELECT 1 FROM resource_releases WHERE resourceId = :resourceId AND isActive = 1 AND isVerified = 1)")
     suspend fun hasActiveVerifiedRelease(resourceId: String): Boolean
+    @Query("DELETE FROM resource_releases WHERE releaseId = :releaseId")
+    suspend fun deleteRelease(releaseId: String)
+
     @Query("UPDATE resource_releases SET isActive = 0 WHERE resourceId = :resourceId")
     suspend fun deactivateReleases(resourceId: String)
 
@@ -30,11 +33,11 @@ interface ResourceDao {
 
 @Dao
 interface BookDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertBooks(books: List<BookEntity>)
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCanonProfile(profile: CanonProfileEntity)
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCanonBooks(rows: List<CanonProfileBookEntity>)
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAliases(rows: List<BookAliasEntity>)
@@ -56,8 +59,11 @@ interface BookDao {
 
 @Dao
 interface VerseDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertPassageAnchors(rows: List<PassageAnchorEntity>): List<Long>
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPassageAnchors(rows: List<PassageAnchorEntity>)
+
+    @Query("SELECT id, stableKey FROM passage_anchors WHERE stableKey IN (:stableKeys)")
+    suspend fun passageIdsByStableKeys(stableKeys: List<String>): List<PassageAnchorIdProjection>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTextUnits(rows: List<TextUnitEntity>)
 
@@ -299,17 +305,17 @@ object BibleResourceIds {
 
 @Dao
 interface ReferenceSchemeDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(scheme: ReferenceSchemeEntity)
 }
 @Dao
 interface EditionDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(edition: BibleEditionEntity)
 }
 @Dao
 interface ProvenanceDao {
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSource(source: ProvenanceSourceEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecord(record: ProvenanceRecordEntity)
