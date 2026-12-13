@@ -231,6 +231,8 @@ interface StudyTargetDao {
     suspend fun byKey(targetKey: String): StudyTargetEntity?
     @Query("SELECT * FROM study_targets WHERE id = :id LIMIT 1")
     suspend fun byId(id: Long): StudyTargetEntity?
+    @Update
+    suspend fun update(target: StudyTargetEntity)
     @Query("SELECT targetId FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
     suspend fun targetIdForAssignment(assignmentId: Long): Long?
 }
