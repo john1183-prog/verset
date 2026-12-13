@@ -529,6 +529,22 @@ class StudyRepository(private val db: AppDatabase) {
             ) {
                 "Study target key is already used by a different reference scheme."
             }
+
+            // Stable identity can be discovered before all descriptive metadata is
+            // available. Enrich missing snapshots later, but never overwrite an
+            // existing snapshot or silently change its edition/reference scheme.
+            val enriched = existing.copy(
+                textSnapshot = existing.textSnapshot ?: input.textSnapshot,
+                editionId = existing.editionId ?: input.editionId,
+                referenceSchemeId = existing.referenceSchemeId ?: input.referenceSchemeId,
+                bookKey = existing.bookKey ?: input.bookKey,
+                bookIndexSnapshot = existing.bookIndexSnapshot ?: input.bookIndexSnapshot,
+                bookNameSnapshot = existing.bookNameSnapshot ?: input.bookNameSnapshot,
+                chapterLabel = existing.chapterLabel ?: input.chapterLabel,
+                startVerseLabel = existing.startVerseLabel ?: input.startVerseLabel,
+                updatedAt = now
+            )
+            if (enriched != existing) db.studyTargetDao().update(enriched)
             return existing.id
         }
 
