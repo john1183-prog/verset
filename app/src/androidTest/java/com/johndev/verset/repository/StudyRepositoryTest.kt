@@ -224,13 +224,17 @@ class StudyRepositoryTest {
             assertTrue(restored.inspectorExpanded)
             assertEquals(
                 selected.targetKey,
-                database.studyTargetDao().byId(requireNotNull(restored.inspectorTargetId))?.targetKey
+                restored.inspectorTargetKey
             )
 
             repository.updateWorkspaceState(
                 sessionId,
                 WorkspaceStateInput(
                     activeDestination = "my_study",
+                    activeEditionId = null,
+                    exploreView = "list",
+                    searchQuery = null,
+                    searchScope = "all",
                     searchOpen = false,
                     inspectorTarget = null,
                     inspectorExpanded = false
@@ -247,7 +251,7 @@ class StudyRepositoryTest {
                 runCatching {
                     repository.updateWorkspaceState(
                         sessionId,
-                        WorkspaceStateInput(activeDestination = "settings")
+                        WorkspaceStateInput("settings", null, "list", null, "all", false, null, false)
                     )
                 }.isFailure
             )
@@ -256,7 +260,7 @@ class StudyRepositoryTest {
                 runCatching {
                     repository.updateWorkspaceState(
                         sessionId,
-                        WorkspaceStateInput(inspectorExpanded = true)
+                        WorkspaceStateInput("read", null, "list", null, "all", false, null, true)
                     )
                 }.isFailure
             )
@@ -265,7 +269,7 @@ class StudyRepositoryTest {
                 runCatching {
                     repository.updateWorkspaceState(
                         sessionId,
-                        WorkspaceStateInput(searchScope = "unknown")
+                        WorkspaceStateInput("read", null, "list", null, "unknown", false, null, false)
                     )
                 }.isFailure
             )

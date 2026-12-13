@@ -27,15 +27,16 @@ data class StudyTargetInput(
     val startVerseLabel: String? = null
 )
 
+/** Complete snapshot. Every update must state which context should be retained or cleared. */
 data class WorkspaceStateInput(
-    val activeDestination: String = "read",
-    val activeEditionId: String? = null,
-    val exploreView: String = "list",
-    val searchQuery: String? = null,
-    val searchScope: String = "all",
-    val searchOpen: Boolean = false,
-    val inspectorTarget: StudyTargetInput? = null,
-    val inspectorExpanded: Boolean = false
+    val activeDestination: String,
+    val activeEditionId: String?,
+    val exploreView: String,
+    val searchQuery: String?,
+    val searchScope: String,
+    val searchOpen: Boolean,
+    val inspectorTarget: StudyTargetInput?,
+    val inspectorExpanded: Boolean
 )
 
 class StudyRepository(private val db: AppDatabase) {
@@ -51,7 +52,7 @@ class StudyRepository(private val db: AppDatabase) {
     fun sessionsFlow(): Flow<List<StudySessionView>> = db.studySessionDao().allFlow()
 
     /** The last meaningful workspace state to restore when a saved session is resumed. */
-    fun workspaceStateFlow(sessionId: String): Flow<StudyWorkspaceStateEntity?> =
+    fun workspaceStateFlow(sessionId: String): Flow<WorkspaceStateView?> =
         db.studyWorkspaceStateDao().stateFlow(sessionId)
 
     suspend fun updateWorkspaceState(sessionId: String, state: WorkspaceStateInput) {

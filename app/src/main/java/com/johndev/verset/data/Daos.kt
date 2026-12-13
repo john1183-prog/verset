@@ -497,16 +497,41 @@ interface StudySessionDao {
     suspend fun delete(sessionId: String)
 }
 
+data class WorkspaceStateView(
+    val sessionId: String,
+    val activeDestination: String,
+    val activeEditionId: String?,
+    val exploreView: String,
+    val searchQuery: String?,
+    val searchScope: String,
+    val searchOpen: Boolean,
+    val inspectorTargetKey: String?,
+    val inspectorTargetType: String?,
+    val inspectorReference: String?,
+    val inspectorText: String?,
+    val inspectorExpanded: Boolean,
+    val updatedAt: Long
+)
+
 @Dao
 interface StudyWorkspaceStateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: StudyWorkspaceStateEntity)
 
-    @Query("SELECT * FROM study_workspace_states WHERE sessionId = :sessionId LIMIT 1")
-    fun stateFlow(sessionId: String): Flow<StudyWorkspaceStateEntity?>
-
-    @Query("SELECT * FROM study_workspace_states WHERE sessionId = :sessionId LIMIT 1")
-    suspend fun bySessionId(sessionId: String): StudyWorkspaceStateEntity?
+    @Query("""
+        SELECT w.sessionId, w.activeDestination, w.activeEditionId, w.exploreView,
+               w.searchQuery, w.searchScope, w.searchOpen,
+               t.targetKey AS inspectorTargetKey,
+               t.targetType AS inspectorTargetType,
+               t.referenceSnapshot AS inspectorReference,
+               t.textSnapshot AS inspectorText,
+               w.inspectorExpanded, w.updatedAt
+        FROM study_workspace_states w
+        LEFT JOIN study_targets t ON t.id = w.inspectorTargetId
+        WHERE w.sessionId = :sessionId
+        LIMIT 1
+    """)
+    fun stateFlow(sessionId: String): Flow<WorkspaceStateView?>
 }
 
 @Dao
