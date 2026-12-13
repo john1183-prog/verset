@@ -43,6 +43,7 @@ jobs:
   instrumented-tests:
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -69,3 +70,13 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: gradle connectedDebugAndroidTest --stacktrace
+
+      - name: Upload instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verset-instrumented-test-reports
+          path: |
+            app/build/reports/androidTests/connected/debug/**
+            app/build/outputs/androidTest-results/connected/debug/**
+          if-no-files-found: warn
