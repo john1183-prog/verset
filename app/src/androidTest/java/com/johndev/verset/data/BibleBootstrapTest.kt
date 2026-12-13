@@ -75,25 +75,33 @@ class BibleBootstrapTest {
         )
         assertEquals("Every KJV chapter must have contiguous verse numbering from 1", 0L, malformedChapters)
 
-        val wrongBookChapterCounts = scalar(
+        val wrongBookChapterRanges = scalar(
             database,
             """
                 SELECT COUNT(*) FROM (
-                    SELECT b.bookKey
-                    FROM books b
-                    INNER JOIN canon_profile_books cpb ON cpb.bookKey = b.bookKey
-                    LEFT JOIN (
-                        SELECT bookKey, COUNT(DISTINCT chapterLabel) AS actualChapters
-                        FROM passage_anchors
-                        WHERE editionId = '${BibleResourceIds.KJV_EDITION}'
-                        GROUP BY bookKey
-                    ) actual ON actual.bookKey = b.bookKey
+                    SELECT b.bookKey,
+                           b.chapterCount,
+                           MIN(CAST(pa.chapterLabel AS INTEGER)) AS firstChapter,
+                           MAX(CAST(pa.chapterLabel AS INTEGER)) AS lastChapter,
+                           COUNT(DISTINCT pa.chapterLabel) AS actualChapters
+                    FROM canon_profile_books cpb
+                    INNER JOIN books b ON b.bookKey = cpb.bookKey
+                    LEFT JOIN passage_anchors pa
+                      ON pa.bookKey = b.bookKey
+                     AND pa.editionId = '${BibleResourceIds.KJV_EDITION}'
                     WHERE cpb.profileId = '${BibleResourceIds.KJV_CANON_PROFILE}'
-                      AND COALESCE(actual.actualChapters, 0) != b.chapterCount
+                    GROUP BY b.bookKey, b.chapterCount
+                    HAVING COALESCE(firstChapter, 0) != 1
+                        OR COALESCE(lastChapter, 0) != b.chapterCount
+                        OR actualChapters != b.chapterCount
                 )
             """.trimIndent()
         )
-        assertEquals("Imported chapter totals must match every book's metadata", 0L, wrongBookChapterCounts)
+        assertEquals(
+            "Every book must contain chapter labels from 1 through its declared chapter count",
+            0L,
+            wrongBookChapterRanges
+        )
 
         val genesis11 = database.verseDao().byReference(bookIndex = 0, chapter = 1, verse = 1)
         assertNotNull("Genesis 1:1 must resolve", genesis11)
