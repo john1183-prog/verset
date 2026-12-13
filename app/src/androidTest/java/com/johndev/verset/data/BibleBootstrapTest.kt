@@ -128,6 +128,95 @@ class BibleBootstrapTest {
     }
 
     @Test
+    fun ftsIndexTracksTextUnitInsertUpdateAndDelete() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val now = System.currentTimeMillis()
+            database.resourceDao().insertResource(
+                ResourceEntity("fts-resource", "bible", "FTS test resource")
+            )
+            database.referenceSchemeDao().insert(ReferenceSchemeEntity("fts-scheme", "FTS scheme"))
+            database.bookDao().insertCanonProfile(CanonProfileEntity("fts-canon", "FTS canon", "1"))
+            database.bookDao().insertBooks(listOf(BookEntity("GEN", "Genesis", "OT", 50)))
+            database.bookDao().insertCanonBooks(listOf(CanonProfileBookEntity("fts-canon", "GEN", 0)))
+            database.editionDao().insert(
+                BibleEditionEntity(
+                    "fts-edition", "fts-resource", "FTS test edition", "FTS", "en",
+                    "fts-scheme", "fts-canon"
+                )
+            )
+            database.resourceDao().insertRelease(
+                ResourceReleaseEntity("fts-release", "fts-resource", "1", installedAt = now)
+            )
+
+            val stableKey = "fts-edition:fts-scheme:GEN:1:1"
+            database.verseDao().insertPassageAnchors(
+                listOf(
+                    PassageAnchorEntity(
+                        stableKey = stableKey,
+                        editionId = "fts-edition",
+                        referenceSchemeId = "fts-scheme",
+                        bookKey = "GEN",
+                        bookOrder = 0,
+                        chapterLabel = "1",
+                        startVerseLabel = "1"
+                    )
+                )
+            )
+            val anchorId = database.verseDao().passageIdsByStableKeys(listOf(stableKey)).single().id
+            database.verseDao().insertTextUnits(
+                listOf(
+                    TextUnitEntity(
+                        stableUnitKey = "fts-release:$stableKey",
+                        resourceReleaseId = "fts-release",
+                        passageAnchorId = anchorId,
+                        unitType = "verse",
+                        text = "versetftsprobealpha",
+                        sequence = 0
+                    )
+                )
+            )
+
+            assertEquals(
+                "FTS insert trigger must index newly inserted text",
+                1L,
+                scalar(database, "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetftsprobealpha'")
+            )
+
+            database.openHelper.writableDatabase.execSQL(
+                "UPDATE text_units SET text = 'versetftsprobebeta' WHERE stableUnitKey = ?",
+                arrayOf("fts-release:$stableKey")
+            )
+            assertEquals(
+                "FTS update trigger must remove the previous token",
+                0L,
+                scalar(database, "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetftsprobealpha'")
+            )
+            assertEquals(
+                "FTS update trigger must index replacement text",
+                1L,
+                scalar(database, "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetftsprobebeta'")
+            )
+
+            database.openHelper.writableDatabase.execSQL(
+                "DELETE FROM text_units WHERE stableUnitKey = ?",
+                arrayOf("fts-release:$stableKey")
+            )
+            assertEquals(
+                "FTS delete trigger must remove deleted text",
+                0L,
+                scalar(database, "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetftsprobebeta'")
+            )
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun passageAnchorsAreReusedAcrossResourceReleases() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
