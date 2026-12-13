@@ -164,6 +164,9 @@ fun VersetNavGraph(
                     prefs = prefs,
                     jumpTarget = pendingJump,
                     jumpVerse = pendingJumpVerse,
+                    onOpenGlobalSearch = {
+                        navController.navigate("search") { launchSingleTop = true }
+                    },
                     onJumpConsumed = {
                         pendingJump = null
                         pendingJumpVerse = null
