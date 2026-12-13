@@ -106,7 +106,9 @@ data class BibleEditionEntity(
     indices = [
         Index(value = ["stableKey"], unique = true),
         Index("referenceSchemeId"),
-        Index(value = ["editionId", "referenceSchemeId", "bookKey", "chapterLabel", "startVerseLabel"])
+        Index("bookKey"),
+        Index(value = ["editionId", "referenceSchemeId", "bookKey", "chapterLabel", "startVerseLabel"]),
+        Index(value = ["editionId", "bookOrder", "chapterLabel", "startVerseLabel"])
     ]
 )
 data class PassageAnchorEntity(
@@ -261,7 +263,7 @@ data class RelationshipEdgeEntity(
 
 @Entity(
     tableName = "relationship_evidence",
-    primaryKeys = ["relationshipId", "evidenceNodeKey"],
+    primaryKeys = ["relationshipId", "evidenceNodeKey", "provenanceRecordId"],
     foreignKeys = [
         ForeignKey(entity = RelationshipEdgeEntity::class, parentColumns = ["relationshipId"], childColumns = ["relationshipId"], onDelete = ForeignKey.CASCADE),
         ForeignKey(entity = ResourceNodeEntity::class, parentColumns = ["nodeKey"], childColumns = ["evidenceNodeKey"], onDelete = ForeignKey.CASCADE),
@@ -480,7 +482,7 @@ data class ReadingPositionEntity(
 @Entity(
     tableName = "study_sessions",
     foreignKeys = [ForeignKey(entity = StudyTargetEntity::class, parentColumns = ["id"], childColumns = ["currentTargetId"], onDelete = ForeignKey.SET_NULL)],
-    indices = [Index("updatedAt")]
+    indices = [Index("updatedAt"), Index("currentTargetId")]
 )
 data class StudySessionEntity(
     @PrimaryKey val sessionId: String,
