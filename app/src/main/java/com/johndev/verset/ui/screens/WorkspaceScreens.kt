@@ -51,6 +51,7 @@ import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -356,6 +357,7 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
     var noteBody by remember { mutableStateOf("") }
     var editingNoteId by remember { mutableStateOf<String?>(null) }
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sessionActionError by remember { mutableStateOf<String?>(null) }
     val selectedSessionTargetsFlow = remember(selectedSessionId) {
         selectedSessionId?.let { repository.sessionTargetsFlow(it) } ?: flowOf(emptyList())
     }
@@ -433,7 +435,27 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                         androidx.compose.material3.ListItem(
                             headlineContent = { Text(target.referenceSnapshot) },
                             supportingContent = { target.textSnapshot?.let { Text(it, maxLines = 2) } },
-                            modifier = Modifier.clickable { onOpenReference(target.referenceSnapshot) },
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    sessionActionError = null
+                                    try {
+                                        repository.setCurrentTarget(
+                                            sessionId,
+                                            StudyTargetInput(
+                                                targetKey = target.targetKey,
+                                                targetType = target.targetType,
+                                                referenceSnapshot = target.referenceSnapshot,
+                                                textSnapshot = target.textSnapshot
+                                            )
+                                        )
+                                        onOpenReference(target.referenceSnapshot)
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        sessionActionError = failure.message ?: "Could not update the study session."
+                                    }
+                                }
+                            },
                             trailingContent = {
                                 IconButton(onClick = {
                                     scope.launch { repository.removeTargetFromSession(sessionId, target.targetKey) }
@@ -444,6 +466,14 @@ fun MyStudyScreen(repository: StudyRepository, onOpenReference: (String) -> Unit
                         )
                     }
                 }
+            }
+            sessionActionError?.let { message ->
+                Text(
+                    message,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
 
