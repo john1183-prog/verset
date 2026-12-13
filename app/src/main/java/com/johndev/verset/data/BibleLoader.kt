@@ -70,9 +70,9 @@ object BibleLoader {
                         resourceType = "bible",
                         name = "Bundled King James Version dataset",
                         sourceUrl = "https://github.com/aruljohn/Bible-kjv",
-                        licenseId = "MIT",
-                        licenseUrl = "https://github.com/aruljohn/Bible-kjv/blob/master/LICENSE",
-                        attribution = "Source named by the original Verset README; exact upstream revision is not pinned."
+                        licenseId = null,
+                        licenseUrl = null,
+                        attribution = "Source named by the original Verset README; the exact upstream revision and licence for these bundled bytes have not been verified."
                     )
                 )
                 db.resourceDao().insertRelease(
@@ -109,8 +109,8 @@ object BibleLoader {
                         "aruljohn/Bible-kjv (source named in original Verset README)",
                         "Arul John",
                         "https://github.com/aruljohn/Bible-kjv",
-                        "MIT",
-                        "Exact upstream source revision used to create this bundled asset is not pinned."
+                        null,
+                        "Exact upstream source revision and licence used to create this bundled asset have not been verified."
                     )
                 )
                 db.provenanceDao().insertRecord(
@@ -158,6 +158,7 @@ object BibleLoader {
                         .distinct()
                         .map { token ->
                             SurfaceTermEntity(
+                                resourceReleaseId = releaseId,
                                 token = token,
                                 tokenLength = token.length,
                                 initial = token.first().toString()

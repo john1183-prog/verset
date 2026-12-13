@@ -128,9 +128,10 @@ class BibleRepository(private val db: AppDatabase) {
         else tokens.joinToString(" AND ")
 
     private suspend fun closestIndexedWord(word: String): String? {
-        if (word.length < 3 || db.surfaceTermDao().contains(word)) return null
+        if (word.length < 3 || db.surfaceTermDao().contains(BibleResourceIds.KJV_RESOURCE, word)) return null
         val maxDistance = if (word.length <= 4) 1 else 2
         val candidates = db.surfaceTermDao().candidates(
+            resourceId = BibleResourceIds.KJV_RESOURCE,
             initial = word.first().toString(),
             wordLength = word.length,
             minLength = (word.length - maxDistance).coerceAtLeast(2),

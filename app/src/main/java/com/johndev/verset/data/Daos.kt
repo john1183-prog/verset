@@ -317,17 +317,29 @@ interface SurfaceTermDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTerms(terms: List<SurfaceTermEntity>)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM surface_terms WHERE token = :token)")
-    suspend fun contains(token: String): Boolean
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM surface_terms st
+            INNER JOIN resource_releases rr ON rr.releaseId = st.resourceReleaseId
+            WHERE st.token = :token
+              AND rr.resourceId = :resourceId
+              AND rr.isActive = 1 AND rr.isVerified = 1
+        )
+    """)
+    suspend fun contains(resourceId: String, token: String)
 
     @Query("""
-        SELECT token FROM surface_terms
-        WHERE tokenLength BETWEEN :minLength AND :maxLength
-        ORDER BY CASE WHEN initial = :initial THEN 0 ELSE 1 END,
-                 ABS(tokenLength - :wordLength), token
+        SELECT st.token FROM surface_terms st
+        INNER JOIN resource_releases rr ON rr.releaseId = st.resourceReleaseId
+        WHERE rr.resourceId = :resourceId
+          AND rr.isActive = 1 AND rr.isVerified = 1
+          AND st.tokenLength BETWEEN :minLength AND :maxLength
+        ORDER BY CASE WHEN st.initial = :initial THEN 0 ELSE 1 END,
+                 ABS(st.tokenLength - :wordLength), st.token
         LIMIT :limit
     """)
     suspend fun candidates(
+        resourceId: String,
         initial: String,
         wordLength: Int,
         minLength: Int,

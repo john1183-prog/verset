@@ -156,10 +156,22 @@ data class TextUnitFtsEntity(
 
 @Entity(
     tableName = "surface_terms",
-    indices = [Index("tokenLength"), Index("initial")]
+    primaryKeys = ["resourceReleaseId", "token"],
+    foreignKeys = [ForeignKey(
+        entity = ResourceReleaseEntity::class,
+        parentColumns = ["releaseId"],
+        childColumns = ["resourceReleaseId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [
+        Index("resourceReleaseId"),
+        Index(value = ["resourceReleaseId", "tokenLength"]),
+        Index(value = ["resourceReleaseId", "initial"])
+    ]
 )
 data class SurfaceTermEntity(
-    @PrimaryKey val token: String,
+    val resourceReleaseId: String,
+    val token: String,
     val tokenLength: Int,
     val initial: String
 )
@@ -182,7 +194,7 @@ data class ProvenanceSourceEntity(
     tableName = "provenance_records",
     foreignKeys = [
         ForeignKey(entity = ProvenanceSourceEntity::class, parentColumns = ["sourceId"], childColumns = ["sourceId"], onDelete = ForeignKey.RESTRICT),
-        ForeignKey(entity = ResourceReleaseEntity::class, parentColumns = ["releaseId"], childColumns = ["resourceReleaseId"], onDelete = ForeignKey.RESTRICT)
+        ForeignKey(entity = ResourceReleaseEntity::class, parentColumns = ["releaseId"], childColumns = ["resourceReleaseId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index("sourceId"), Index("resourceReleaseId"), Index("provenanceClass")]
 )
@@ -199,20 +211,33 @@ data class ProvenanceRecordEntity(
 
 @Entity(
     tableName = "resource_nodes",
-    foreignKeys = [ForeignKey(
-        entity = ResourceReleaseEntity::class,
-        parentColumns = ["releaseId"],
-        childColumns = ["resourceReleaseId"],
-        onDelete = ForeignKey.CASCADE
-    )],
-    indices = [Index("resourceReleaseId"), Index(value = ["resourceReleaseId", "sourceKey"], unique = true)]
+    foreignKeys = [
+        ForeignKey(
+            entity = ResourceReleaseEntity::class,
+            parentColumns = ["releaseId"],
+            childColumns = ["resourceReleaseId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = PassageAnchorEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["passageAnchorId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index("resourceReleaseId"),
+        Index("passageAnchorId"),
+        Index(value = ["resourceReleaseId", "sourceKey"], unique = true)
+    ]
 )
 data class ResourceNodeEntity(
     @PrimaryKey val nodeKey: String,
     val resourceReleaseId: String,
     val nodeType: String,
     val sourceKey: String,
-    val displayLabel: String
+    val displayLabel: String,
+    val passageAnchorId: Long? = null
 )
 
 @Entity(
@@ -220,7 +245,7 @@ data class ResourceNodeEntity(
     foreignKeys = [
         ForeignKey(entity = ResourceNodeEntity::class, parentColumns = ["nodeKey"], childColumns = ["sourceNodeKey"], onDelete = ForeignKey.CASCADE),
         ForeignKey(entity = ResourceNodeEntity::class, parentColumns = ["nodeKey"], childColumns = ["targetNodeKey"], onDelete = ForeignKey.CASCADE),
-        ForeignKey(entity = ProvenanceRecordEntity::class, parentColumns = ["provenanceRecordId"], childColumns = ["provenanceRecordId"], onDelete = ForeignKey.RESTRICT)
+        ForeignKey(entity = ProvenanceRecordEntity::class, parentColumns = ["provenanceRecordId"], childColumns = ["provenanceRecordId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index("sourceNodeKey"), Index("targetNodeKey"), Index("provenanceRecordId"), Index("relationshipType")]
 )
@@ -238,9 +263,10 @@ data class RelationshipEdgeEntity(
     primaryKeys = ["relationshipId", "evidenceNodeKey"],
     foreignKeys = [
         ForeignKey(entity = RelationshipEdgeEntity::class, parentColumns = ["relationshipId"], childColumns = ["relationshipId"], onDelete = ForeignKey.CASCADE),
-        ForeignKey(entity = ResourceNodeEntity::class, parentColumns = ["nodeKey"], childColumns = ["evidenceNodeKey"], onDelete = ForeignKey.RESTRICT)
+        ForeignKey(entity = ResourceNodeEntity::class, parentColumns = ["nodeKey"], childColumns = ["evidenceNodeKey"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = ProvenanceRecordEntity::class, parentColumns = ["provenanceRecordId"], childColumns = ["provenanceRecordId"], onDelete = ForeignKey.CASCADE)
     ],
-    indices = [Index("evidenceNodeKey")]
+    indices = [Index("evidenceNodeKey"), Index("provenanceRecordId")]
 )
 data class RelationshipEvidenceEntity(
     val relationshipId: String,
@@ -253,7 +279,7 @@ data class RelationshipEvidenceEntity(
     tableName = "passage_alignment_groups",
     foreignKeys = [
         ForeignKey(entity = ResourceReleaseEntity::class, parentColumns = ["releaseId"], childColumns = ["resourceReleaseId"], onDelete = ForeignKey.CASCADE),
-        ForeignKey(entity = ProvenanceRecordEntity::class, parentColumns = ["provenanceRecordId"], childColumns = ["provenanceRecordId"], onDelete = ForeignKey.RESTRICT)
+        ForeignKey(entity = ProvenanceRecordEntity::class, parentColumns = ["provenanceRecordId"], childColumns = ["provenanceRecordId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index("resourceReleaseId"), Index("provenanceRecordId")]
 )
@@ -272,7 +298,10 @@ data class PassageAlignmentGroupEntity(
         ForeignKey(entity = PassageAlignmentGroupEntity::class, parentColumns = ["groupId"], childColumns = ["groupId"], onDelete = ForeignKey.CASCADE),
         ForeignKey(entity = PassageAnchorEntity::class, parentColumns = ["id"], childColumns = ["passageAnchorId"], onDelete = ForeignKey.RESTRICT)
     ],
-    indices = [Index("passageAnchorId")]
+    indices = [
+        Index("passageAnchorId"),
+        Index(value = ["groupId", "side", "memberOrder"], unique = true)
+    ]
 )
 data class PassageAlignmentMemberEntity(
     val groupId: String,
