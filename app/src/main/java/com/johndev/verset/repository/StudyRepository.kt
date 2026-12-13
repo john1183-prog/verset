@@ -541,10 +541,11 @@ class StudyRepository(private val db: AppDatabase) {
                 bookIndexSnapshot = existing.bookIndexSnapshot ?: input.bookIndexSnapshot,
                 bookNameSnapshot = existing.bookNameSnapshot ?: input.bookNameSnapshot,
                 chapterLabel = existing.chapterLabel ?: input.chapterLabel,
-                startVerseLabel = existing.startVerseLabel ?: input.startVerseLabel,
-                updatedAt = now
+                startVerseLabel = existing.startVerseLabel ?: input.startVerseLabel
             )
-            if (enriched != existing) db.studyTargetDao().update(enriched)
+            if (enriched != existing) {
+                db.studyTargetDao().update(enriched.copy(updatedAt = now))
+            }
             return existing.id
         }
 
