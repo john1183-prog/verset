@@ -65,7 +65,9 @@ GitHub Actions runs both APK assembly and Android emulator database tests on the
 
 ## KJV dataset provenance
 
-The previous README named [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv) as the source used to prepare the bundled JSON. The exact upstream revision used to create the current asset is not pinned, and the licence of those exact bundled bytes has not been independently verified. The app records that limitation instead of assigning an unverified licence.
+The bundled dataset is pinned to [aruljohn/Bible-kjv](https://github.com/aruljohn/Bible-kjv) commit `a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9`. The source manifest records the upstream book index, per-book file blob hashes and MIT licence-file hash. CI checks out that exact commit and compares the local asset against all 66 source book files, including verse identities and exact text. The source-fidelity check is reproducible; it is not a territorial copyright opinion.
+
+The upstream repository includes an MIT licence for its dataset contributions. That does not establish unrestricted worldwide distribution rights in the underlying Authorized Version text. Those rights remain territory-dependent and must be reviewed before release in each intended distribution market.
 
 No additional translation, lexical alignment or cross-reference dataset is approved for distribution yet. No relationship should be displayed as a source-backed fact until its dataset provenance and licence are established.
 
