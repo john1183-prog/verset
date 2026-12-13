@@ -97,6 +97,46 @@ class BibleBootstrapTest {
     }
 
     @Test
+    fun corruptedInstalledVerseIsDetectedAndRebuiltFromBundledSource() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation()
+            .targetContext.applicationContext as VersetApp
+        withTimeout(180_000) {
+            BibleLoadState.isLoading.first { isLoading -> !isLoading }
+        }
+        assertEquals(null, BibleLoadState.errorMessage.value)
+
+        val database = app.db
+        val release = requireNotNull(
+            database.resourceDao().activeRelease(BibleResourceIds.KJV_RESOURCE)
+        )
+        assertNotNull("Verified release must store a database-content digest", release.contentSha256)
+
+        val original = requireNotNull(database.verseDao().byReference(0, 1, 1))
+        database.openHelper.writableDatabase.execSQL(
+            "UPDATE text_units SET text = ? WHERE stableUnitKey = ?",
+            arrayOf("corrupted local Scripture text", "${release.releaseId}:${original.passageKey}")
+        )
+        assertEquals(
+            "The test must actually corrupt the installed row",
+            "corrupted local Scripture text",
+            database.verseDao().byReference(0, 1, 1)?.text
+        )
+
+        BibleLoader.loadIfNeeded(app, database)
+
+        val restored = requireNotNull(database.verseDao().byReference(0, 1, 1))
+        assertTrue(
+            "Startup verification must restore damaged text from the bundled source",
+            restored.text.startsWith("In the beginning")
+        )
+        val rebuiltRelease = requireNotNull(
+            database.resourceDao().activeRelease(BibleResourceIds.KJV_RESOURCE)
+        )
+        assertNotNull(rebuiltRelease.contentSha256)
+        assertEquals(31_102, database.verseDao().countForRelease(rebuiltRelease.releaseId))
+    }
+
+    @Test
     fun ftsIndexTracksTextUnitInsertUpdateAndDelete() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
@@ -299,6 +339,60 @@ class BibleBootstrapTest {
                     installedAt = now
                 )
             )
+            database.referenceSchemeDao().insert(
+                ReferenceSchemeEntity("removal-scheme", "Removal test scheme")
+            )
+            database.bookDao().insertCanonProfile(
+                CanonProfileEntity("removal-canon", "Removal test canon", "1")
+            )
+            database.bookDao().insertBooks(
+                listOf(BookEntity("GEN", "Genesis", "OT", 1))
+            )
+            database.bookDao().insertCanonBooks(
+                listOf(CanonProfileBookEntity("removal-canon", "GEN", 0))
+            )
+            database.editionDao().insert(
+                BibleEditionEntity(
+                    "removal-edition", "test-resource", "Removal test edition", "TST", "en",
+                    "removal-scheme", "removal-canon"
+                )
+            )
+            val passageKey = "removal-edition:removal-scheme:GEN:1:1"
+            database.verseDao().insertPassageAnchors(
+                listOf(
+                    PassageAnchorEntity(
+                        stableKey = passageKey,
+                        editionId = "removal-edition",
+                        referenceSchemeId = "removal-scheme",
+                        bookKey = "GEN",
+                        bookOrder = 0,
+                        chapterLabel = "1",
+                        startVerseLabel = "1"
+                    )
+                )
+            )
+            val passageId = database.verseDao()
+                .passageIdsByStableKeys(listOf(passageKey)).single().id
+            database.verseDao().insertTextUnits(
+                listOf(
+                    TextUnitEntity(
+                        stableUnitKey = "test-release:$passageKey",
+                        resourceReleaseId = "test-release",
+                        passageAnchorId = passageId,
+                        unitType = "verse",
+                        text = "versetremovalprobe",
+                        sequence = 0
+                    )
+                )
+            )
+            assertEquals(
+                "The resource's Scripture text must be indexed before removal",
+                1L,
+                scalar(
+                    database,
+                    "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetremovalprobe'"
+                )
+            )
             database.provenanceDao().insertSource(
                 ProvenanceSourceEntity(
                     sourceId = "test-source",
@@ -381,6 +475,15 @@ class BibleBootstrapTest {
             )
 
             assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM surface_terms"))
+            assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM text_units"))
+            assertEquals(
+                "Deleting a release must remove its FTS rows through the text-unit cascade",
+                0L,
+                scalar(
+                    database,
+                    "SELECT COUNT(*) FROM text_units_fts WHERE text_units_fts MATCH 'versetremovalprobe'"
+                )
+            )
             assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM provenance_records"))
             assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM resource_nodes"))
             assertEquals(0L, scalar(database, "SELECT COUNT(*) FROM relationship_edges"))
