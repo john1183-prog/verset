@@ -134,6 +134,23 @@ class BibleBootstrapTest {
         )
         assertNotNull(rebuiltRelease.contentSha256)
         assertEquals(31_102, database.verseDao().countForRelease(rebuiltRelease.releaseId))
+
+        // A matching total is not enough: a missing row must invalidate the release.
+        val restoredKey = "${rebuiltRelease.releaseId}:${restored.passageKey}"
+        database.openHelper.writableDatabase.execSQL(
+            "DELETE FROM text_units WHERE stableUnitKey = ?",
+            arrayOf(restoredKey)
+        )
+        assertEquals(31_101, database.verseDao().countForRelease(rebuiltRelease.releaseId))
+        BibleLoader.loadIfNeeded(app, database)
+        assertTrue(
+            "Startup verification must rebuild a release with a missing passage",
+            requireNotNull(database.verseDao().byReference(0, 1, 1)).text.startsWith("In the beginning")
+        )
+        val finalRelease = requireNotNull(
+            database.resourceDao().activeRelease(BibleResourceIds.KJV_RESOURCE)
+        )
+        assertEquals(31_102, database.verseDao().countForRelease(finalRelease.releaseId))
     }
 
     @Test
