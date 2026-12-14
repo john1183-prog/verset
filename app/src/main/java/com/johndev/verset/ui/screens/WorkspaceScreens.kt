@@ -284,7 +284,7 @@ fun ExploreScreen(
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
             }
-            items(crossReferenceRows, key = { "${it.sourceBookIndex}:${it.sourceChapter}:${it.sourceVerse}:${it.sourcePhrase}:${it.targetBookIndex}:${it.targetChapter}:${it.targetVerse}:${it.sourceRecordLocator}" }) { link ->
+            items(crossReferenceRows, key = { it.relationshipId }) { link ->
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(
