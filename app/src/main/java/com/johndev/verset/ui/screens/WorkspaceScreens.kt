@@ -61,12 +61,14 @@ import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.CrossReferenceLoadState
 import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.CrossReferencePackPhase
+import com.johndev.verset.data.ExploreCrossReferenceView
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.data.ReadingHistoryEntry
 import com.johndev.verset.data.VerseTagEntry
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.repository.StudyTargetInput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -94,6 +96,43 @@ fun ExploreScreen(
     val bibleLoading by BibleLoadState.isLoading.collectAsState()
     val bibleError by BibleLoadState.errorMessage.collectAsState()
     val uriHandler = LocalUriHandler.current
+    var crossReferenceRows by remember { mutableStateOf<List<ExploreCrossReferenceView>>(emptyList()) }
+    var crossReferenceOffset by remember { mutableStateOf(0) }
+    var crossReferenceHasMore by remember { mutableStateOf(false) }
+    var crossReferenceLoading by remember { mutableStateOf(false) }
+    var crossReferenceError by remember { mutableStateOf<String?>(null) }
+
+    fun loadCrossReferencePage(reset: Boolean) {
+        if (crossReferenceLoading) return
+        scope.launch {
+            crossReferenceLoading = true
+            crossReferenceError = null
+            try {
+                val offset = if (reset) 0 else crossReferenceOffset
+                val page = repository.exploreCrossReferencePage(limit = 51, offset = offset)
+                val visible = page.take(50)
+                crossReferenceRows = if (reset) visible else crossReferenceRows + visible
+                crossReferenceOffset = offset + visible.size
+                crossReferenceHasMore = page.size > 50
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                crossReferenceError = failure.message ?: "Could not load cross-references."
+            } finally {
+                crossReferenceLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(crossReferenceStatus.phase) {
+        if (crossReferenceStatus.phase == CrossReferencePackPhase.INSTALLED) {
+            loadCrossReferencePage(reset = true)
+        } else {
+            crossReferenceRows = emptyList()
+            crossReferenceOffset = 0
+            crossReferenceHasMore = false
+        }
+    }
 
     // Use the device's local calendar day so the selection changes at local
     // midnight, not at an arbitrary UTC boundary.
@@ -227,6 +266,94 @@ fun ExploreScreen(
                     ) {
                         Text("Source dataset · CC BY 4.0")
                     }
+                }
+            }
+        }
+
+        if (crossReferenceStatus.phase == CrossReferencePackPhase.INSTALLED) {
+            item {
+                Text(
+                    "Explore verified connections",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)
+                )
+                Text(
+                    "Browse source-authored cross-reference links in canonical Scripture order. Each entry keeps its dataset and derivation details visible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+            items(crossReferenceRows, key = { "${it.sourceBookIndex}:${it.sourceChapter}:${it.sourceVerse}:${it.sourcePhrase}:${it.targetBookIndex}:${it.targetChapter}:${it.targetVerse}:${it.sourceRecordLocator}" }) { link ->
+                Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            "${books.getOrNull(link.sourceBookIndex)?.name ?: "Unknown book"} ${link.sourceChapter}:${link.sourceVerse}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Text(
+                            link.sourcePhrase,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                        Text(
+                            "Linked passage: ${books.getOrNull(link.targetBookIndex)?.name ?: link.targetReference} ${link.targetChapter}:${link.targetVerse}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 5.dp)
+                        )
+                        Text(
+                            "Dataset: ${link.sourceName} · ${link.licenseId ?: "Licence not stated"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 7.dp)
+                        )
+                        link.derivationMethod?.let {
+                            Text(
+                                "Derivation: $it",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        link.limitations?.let {
+                            Text(
+                                "Limitation: $it",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { onOpenPassage(link.targetBookIndex, link.targetChapter, link.targetVerse) },
+                            modifier = Modifier.align(Alignment.End)
+                        ) { Text("Open linked passage") }
+                    }
+                }
+            }
+            if (crossReferenceRows.isEmpty() && !crossReferenceLoading && crossReferenceError == null) {
+                item {
+                    Text(
+                        "No verified cross-reference links are available in this installed pack.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            crossReferenceError?.let { message ->
+                item {
+                    Text(message, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { loadCrossReferencePage(reset = crossReferenceRows.isEmpty()) }) {
+                        Text("Retry")
+                    }
+                }
+            }
+            if (crossReferenceLoading) {
+                item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+            } else if (crossReferenceHasMore) {
+                item {
+                    OutlinedButton(
+                        onClick = { loadCrossReferencePage(reset = false) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    ) { Text("Load more connections") }
                 }
             }
         }
