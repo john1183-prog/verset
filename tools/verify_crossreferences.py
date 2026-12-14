@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 def git_blob_sha1(payload: bytes) -> str:
-    header = f"blob {len(payload)}\\0".encode("ascii")
+    header = f"blob {len(payload)}\0".encode("ascii")
     return hashlib.sha1(header + payload).hexdigest()
 
 
@@ -23,7 +23,7 @@ def word_tokens(value: str) -> list[str]:
         for character in normalized
         if unicodedata.category(character) != "Mn"
     )
-    return re.findall(r"[^\\W_]+", normalized, flags=re.UNICODE)
+    return re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
 
 
 def count_token_sequence(haystack: list[str], needle: list[str]) -> int:
@@ -41,7 +41,7 @@ def parse_reference_group(
     reference: str,
     book_index_by_abbreviation: dict[str, int],
 ) -> tuple[int, int, str, list[int]]:
-    match = re.fullmatch(r"(.+?)\\s+(\\d+):(.+)", reference.strip())
+    match = re.fullmatch(r"(.+?)\s+(\d+):(.+)", reference.strip())
     if not match:
         raise ValueError(f"Malformed target reference: {reference!r}")
 
@@ -57,7 +57,7 @@ def parse_reference_group(
     normalized_parts: list[str] = []
     for raw_part in verse_spec.split(","):
         part = raw_part.strip()
-        range_match = re.fullmatch(r"(\\d+)(?:-(\\d+))?", part)
+        range_match = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if not range_match:
             raise ValueError(f"Malformed verse range in reference: {reference!r}")
         first = int(range_match.group(1))
@@ -143,11 +143,11 @@ def verify(assets_root: Path, source_root: Path) -> dict[str, int | str]:
     expanded_target_count = 0
 
     lines = data_bytes.decode("utf-8").splitlines()
-    if not lines or lines[0].split("\\t") != ["book", "chapter", "verse", "anchor", "references"]:
+    if not lines or lines[0].split("\t") != ["book", "chapter", "verse", "anchor", "references"]:
         raise ValueError("Unexpected cross-reference TSV header")
 
     for line_number, line in enumerate(lines[1:], start=2):
-        fields = line.split("\\t")
+        fields = line.split("\t")
         if len(fields) != 5:
             raise ValueError(f"TSV line {line_number} has {len(fields)} fields, expected 5")
         abbreviation, chapter_text, verse_text_value, anchor, references = fields
@@ -172,8 +172,7 @@ def verify(assets_root: Path, source_root: Path) -> dict[str, int | str]:
 
         raw_rows += 1
         signature = (abbreviation, chapter_text, verse_text_value, anchor, references)
-        is_new_source_row = signature not in seen_source_rows
-        if not is_new_source_row:
+        if signature in seen_source_rows:
             continue
         seen_source_rows.add(signature)
         unique_rows += 1
