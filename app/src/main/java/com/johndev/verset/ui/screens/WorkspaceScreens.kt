@@ -357,6 +357,7 @@ fun ScriptureSearchScreen(
         results = emptyList()
         totalCount = 0
         loading = true
+        loadingMore = false
         error = null
         loadMoreError = null
         delay(250)
@@ -410,7 +411,11 @@ fun ScriptureSearchScreen(
             )
             loading -> Text("Searching…", modifier = Modifier.padding(20.dp))
             error != null -> Text(error!!, modifier = Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
-            results.isEmpty() -> Text("No matching passages.", modifier = Modifier.padding(20.dp))
+            results.isEmpty() -> Text(
+                if (canOpenReference) "Open the reference above, or search for words."
+                else "No matching passages.",
+                modifier = Modifier.padding(20.dp)
+            )
             else -> {
                 Text(
                     if (totalCount > results.size) "${results.size} of $totalCount matches" else "$totalCount matches",
@@ -441,11 +446,13 @@ fun ScriptureSearchScreen(
                                             loadingMore = true
                                             loadMoreError = null
                                             try {
+                                                val requestedQuery = query.trim()
                                                 val page = repository.searchVerses(
-                                                    query.trim(),
+                                                    requestedQuery,
                                                     limit = 100,
                                                     offset = results.size
                                                 )
+                                                if (query.trim() != requestedQuery) return@launch
                                                 if (page.verses.isEmpty()) {
                                                     totalCount = results.size
                                                     loadMoreError = "No additional results are available."

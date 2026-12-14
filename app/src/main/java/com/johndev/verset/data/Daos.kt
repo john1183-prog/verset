@@ -83,10 +83,12 @@ interface VerseDao {
         INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
         WHERE rr.isActive = 1 AND rr.isVerified = 1
           AND be.editionId = 'verset.edition.kjv-bundled'
-          AND pa.bookOrder = :bookIndex AND pa.chapterLabel = CAST(:chapter AS TEXT)
+          AND pa.bookOrder = :bookIndex
           AND tu.unitType = 'verse'
-        ORDER BY CAST(pa.startVerseLabel AS INTEGER) ASC
+        ORDER BY CAST(pa.chapterLabel AS INTEGER), CAST(pa.startVerseLabel AS INTEGER)
     """)
+    fun versesInBook(bookIndex: Int): Flow<List<Verse>>
+
     @Query("""
         SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
                pa.bookOrder AS bookIndex, b.name AS book,
@@ -99,12 +101,10 @@ interface VerseDao {
         INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
         WHERE rr.isActive = 1 AND rr.isVerified = 1
           AND be.editionId = 'verset.edition.kjv-bundled'
-          AND pa.bookOrder = :bookIndex
+          AND pa.bookOrder = :bookIndex AND pa.chapterLabel = CAST(:chapter AS TEXT)
           AND tu.unitType = 'verse'
-        ORDER BY CAST(pa.chapterLabel AS INTEGER), CAST(pa.startVerseLabel AS INTEGER)
+        ORDER BY CAST(pa.startVerseLabel AS INTEGER) ASC
     """)
-    fun versesInBook(bookIndex: Int): Flow<List<Verse>>
-
     fun versesInChapter(bookIndex: Int, chapter: Int): Flow<List<Verse>>
 
     @Query("""

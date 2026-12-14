@@ -310,9 +310,15 @@ fun ReaderScreen(
         activeSessionId,
         sessionsLoaded,
         restoredReadingScopeKey,
-        continuousReading
+        continuousReading,
+        scrollToVerse
     ) {
-        if (!sessionsLoaded || verses.isEmpty() || restoredReadingScopeKey != readingScopeKey) {
+        if (
+            !sessionsLoaded ||
+            verses.isEmpty() ||
+            restoredReadingScopeKey != readingScopeKey ||
+            scrollToVerse != null
+        ) {
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -320,7 +326,6 @@ fun ReaderScreen(
         }
             .distinctUntilChanged()
             .collectLatest { (index, offset) ->
-                delay(700)
                 val firstVisibleVerse = verses.getOrNull(index) ?: return@collectLatest
                 if (
                     firstVisibleVerse.bookIndex != bookIndex ||
@@ -329,10 +334,13 @@ fun ReaderScreen(
                 ) {
                     return@collectLatest
                 }
+                // Update the visible chapter immediately in continuous mode. The
+                // debounce below applies only to database writes, not navigation UI.
                 if (continuousReading && chapter != firstVisibleVerse.chapter) {
                     chapter = firstVisibleVerse.chapter
                     prefs.lastChapter = firstVisibleVerse.chapter
                 }
+                delay(700)
                 try {
                     studyRepository.saveReadingPosition(
                         editionId = com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
