@@ -254,8 +254,6 @@ interface StudyTargetDao {
     @Query("SELECT targetId FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
     suspend fun targetIdForAssignment(assignmentId: Long): Long?
 
-    @Query("SELECT targetId FROM tag_assignments WHERE tagId = :tagId")
-    suspend fun targetIdsForTag(tagId: Long): List<Long>
 
     /**
      * Removes a transient target only when no user-authored or history record
@@ -341,6 +339,9 @@ interface StudyNoteDao {
 interface TagAssignmentDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(assignment: TagAssignmentEntity): Long
+
+    @Query("SELECT targetId FROM tag_assignments WHERE tagId = :tagId")
+    suspend fun targetIdsForTag(tagId: Long): List<Long>
     @Query("UPDATE OR IGNORE tag_assignments SET tagId = :targetTagId WHERE tagId = :sourceTagId")
     suspend fun moveAssignments(sourceTagId: Long, targetTagId: Long)
     @Query("DELETE FROM tag_assignments WHERE tagId = :tagId")
