@@ -32,4 +32,8 @@ class Prefs(context: Context) {
     var lastChapter: Int
         get() = sp.getInt("last_chapter", 1)
         set(value) = sp.edit().putInt("last_chapter", value).apply()
+
+    var continuousReading: Boolean
+        get() = sp.getBoolean("continuous_reading", false)
+        set(value) = sp.edit().putBoolean("continuous_reading", value).apply()
 }
