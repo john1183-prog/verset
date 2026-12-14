@@ -104,3 +104,9 @@ These additions do not yet constitute a release-ready app. Startup/import correc
 ## Licence
 
 The project licence has not yet been specified.
+
+## Personal study backup
+
+Settings provides a versioned JSON export/import for user-authored study records. It includes notes, bookmarks, highlights, tags, collections, reading history and study sessions; Scripture text and verified resource packs are excluded. Restore replaces the existing personal-study dataset in a single SQLite transaction and rejects unsupported schemas or invalid references. A failed restore must leave the previous local records intact.
+
+Backup files are **unencrypted JSON**. They can contain private notes and study activity, so store them in a location protected by the device or storage provider. The current format is capped at 20 MB; it is a portability and recovery mechanism, not encrypted cloud sync.
