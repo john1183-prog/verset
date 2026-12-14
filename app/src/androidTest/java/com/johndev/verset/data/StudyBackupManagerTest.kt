@@ -60,7 +60,7 @@ class StudyBackupManagerTest {
             assertEquals(collectionId, repository.collectionsFlow().first().single().collectionId)
             assertEquals(sessionId, repository.sessionsFlow().first().single().sessionId)
             assertEquals("John 3:16", repository.notesFlow().first().single().targetReferences)
-            db.query("PRAGMA foreign_key_check").use { cursor ->
+            db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
                 assertTrue("Restored study data must satisfy all foreign keys", !cursor.moveToFirst())
             }
         } finally {

@@ -37,7 +37,7 @@ class StudyBackupManager(private val database: AppDatabase) {
             val tableJson = JSONObject()
             val columns = tableColumns(sqlite, table)
             val columnArray = JSONArray()
-            columns.forEach(columnArray::put)
+            columns.forEach { columnArray.put(it) }
             val rows = JSONArray()
             sqlite.query("SELECT * FROM ${quote(table)}").use { cursor ->
                 while (cursor.moveToNext()) {
