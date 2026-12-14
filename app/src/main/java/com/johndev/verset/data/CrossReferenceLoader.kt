@@ -138,7 +138,7 @@ object CrossReferenceLoader {
         val active = db.resourceDao().activeRelease(resourceId)
 
         if (
-            active?.releaseId == releaseId &&
+            active != null && active.releaseId == releaseId &&
             active.isVerified &&
             active.payloadSha256 == expectedSha256
         ) {
@@ -177,7 +177,7 @@ object CrossReferenceLoader {
             val active = db.resourceDao().activeRelease(resourceId)
 
             if (
-                active?.releaseId == releaseId &&
+                active != null && active.releaseId == releaseId &&
                 active.isVerified &&
                 active.payloadSha256 == expectedSha256 &&
                 db.resourceGraphDao().nodeCountForRelease(releaseId) == expectedNodes &&
