@@ -21,6 +21,10 @@ class BibleRepository(private val db: AppDatabase) {
     fun chapterFlow(bookIndex: Int, chapter: Int): Flow<List<Verse>> =
         db.verseDao().versesInChapter(bookIndex, chapter)
 
+    /** Streams one verified book in canonical chapter/verse order for continuous reading. */
+    fun bookFlow(bookIndex: Int): Flow<List<Verse>> =
+        db.verseDao().versesInBook(bookIndex)
+
     suspend fun chapterOnce(bookIndex: Int, chapter: Int): List<Verse> =
         db.verseDao().versesInChapterOnce(bookIndex, chapter)
 
