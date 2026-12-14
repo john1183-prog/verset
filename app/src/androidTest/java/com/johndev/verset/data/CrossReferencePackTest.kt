@@ -58,6 +58,25 @@ class CrossReferencePackTest {
             assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
             assertEquals(1, app.db.provenanceDao().recordCountForRelease(releaseId))
 
+            val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
+            val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
+            assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
+            assertEquals("The next page should begin after the first 50 rows", 51, secondExplorePage.size)
+            assertTrue(
+                "Adjacent Explore pages must not repeat relationship identities",
+                (firstExplorePage.take(50).map { it.relationshipId }.toSet()
+                    intersect secondExplorePage.take(50).map { it.relationshipId }.toSet()).isEmpty()
+            )
+            val exploreSample = firstExplorePage.first()
+            assertTrue(exploreSample.sourceBookIndex in 0..65)
+            assertTrue(exploreSample.targetBookIndex in 0..65)
+            assertTrue(exploreSample.sourceChapter > 0 && exploreSample.sourceVerse > 0)
+            assertTrue(exploreSample.targetChapter > 0 && exploreSample.targetVerse > 0)
+            assertEquals("CrossReferences.org Bible Cross-References", exploreSample.sourceName)
+            assertEquals("CC-BY-4.0", exploreSample.licenseId)
+            assertEquals("source_authored_cross_reference", exploreSample.provenanceClass)
+            assertTrue(exploreSample.sourceRecordLocator.isNotBlank())
+
             val genesis11 = app.db.verseDao().byReference(
                 bookIndex = 0,
                 chapter = 1,
