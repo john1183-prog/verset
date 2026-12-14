@@ -326,13 +326,22 @@ private fun BookListItem(book: BookMeta, onOpenBook: (Int) -> Unit) {
 @Composable
 fun ScriptureSearchScreen(
     repository: BibleRepository,
-    onOpenVerse: (bookIndex: Int, chapter: Int, verse: Int) -> Unit
+    onOpenVerse: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<com.johndev.verset.data.Verse>()) }
     var totalCount by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
+    val books by repository.booksFlow().collectAsState(initial = emptyList())
+    val referenceMatch = remember(query, books) { parseReference(query, books) }
+    val canOpenReference = referenceMatch != null && (
+        query.trim().any { it.isDigit() } ||
+            books.any { it.name.equals(query.trim(), ignoreCase = true) }
+        )
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(query) {
         val normalized = query.trim()
@@ -341,15 +350,22 @@ fun ScriptureSearchScreen(
             totalCount = 0
             loading = false
             error = null
+            loadMoreError = null
             return@LaunchedEffect
         }
-        delay(250)
+
+        results = emptyList()
+        totalCount = 0
         loading = true
         error = null
+        loadMoreError = null
+        delay(250)
         try {
-            val result = repository.searchVerses(normalized, limit = 100)
+            val result = repository.searchVerses(normalized, limit = 100, offset = 0)
             results = result.verses
             totalCount = result.totalCount
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             results = emptyList()
             totalCount = 0
@@ -368,6 +384,24 @@ fun ScriptureSearchScreen(
             label = { Text("Search the Bible") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) }
         )
+
+        if (canOpenReference) {
+            val match = requireNotNull(referenceMatch)
+            androidx.compose.material3.ListItem(
+                headlineContent = {
+                    Text(
+                        if (match.verse == null) "${match.book.name} ${match.chapter}"
+                        else "${match.book.name} ${match.chapter}:${match.verse}"
+                    )
+                },
+                supportingContent = { Text("Open this Bible reference") },
+                leadingContent = { Icon(Icons.Filled.MenuBook, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    onOpenVerse(match.book.bookIndex, match.chapter, match.verse)
+                }
+            )
+        }
+
         when {
             query.trim().length < 2 -> Text(
                 "Search for a word, phrase or reference.",
@@ -393,6 +427,47 @@ fun ScriptureSearchScreen(
                                 onOpenVerse(verse.bookIndex, verse.chapter, verse.verse)
                             }
                         )
+                    }
+                    if (results.size < totalCount) {
+                        item(key = "load-more") {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                loadMoreError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(
+                                    enabled = !loadingMore,
+                                    onClick = {
+                                        scope.launch {
+                                            loadingMore = true
+                                            loadMoreError = null
+                                            try {
+                                                val page = repository.searchVerses(
+                                                    query.trim(),
+                                                    limit = 100,
+                                                    offset = results.size
+                                                )
+                                                if (page.verses.isEmpty()) {
+                                                    totalCount = results.size
+                                                    loadMoreError = "No additional results are available."
+                                                } else {
+                                                    results = (results + page.verses).distinctBy { it.id }
+                                                    totalCount = page.totalCount
+                                                }
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Exception) {
+                                                loadMoreError = failure.message ?: "Could not load more results."
+                                            } finally {
+                                                loadingMore = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (loadingMore) "Loading…" else "Load more results")
+                                }
+                            }
+                        }
                     }
                 }
             }

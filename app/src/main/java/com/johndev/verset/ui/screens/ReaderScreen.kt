@@ -287,7 +287,7 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(scrollToVerse, verses) {
+    LaunchedEffect(scrollToVerse, verses, chapter) {
         val target = scrollToVerse ?: return@LaunchedEffect
         if (verses.isEmpty()) return@LaunchedEffect
         val idx = verses.indexOfFirst {
@@ -494,9 +494,9 @@ fun ReaderScreen(
                 referenceMatch = referenceMatch,
                 onNavigate = { bIdx, ch, verseNum ->
                     goToChapter(bIdx, ch)
-                    if (verseNum != null) {
+                    if (verseNum != null || continuousReading) {
                         pendingReadingOffset = 0f
-                        scrollToVerse = verseNum
+                        scrollToVerse = verseNum ?: 1
                     }
                     showSearch = false
                     searchQuery = ""
@@ -695,7 +695,12 @@ fun ReaderScreen(
         BookChapterPicker(
             books = books,
             onDismiss = { showPicker = false },
-            onSelect = { b, c -> goToChapter(b, c); showPicker = false }
+            onSelect = {
+                b, c ->
+                goToChapter(b, c)
+                if (continuousReading) scrollToVerse = 1
+                showPicker = false
+            }
         )
     }
 
