@@ -285,6 +285,7 @@ fun ExploreScreen(
                 )
             }
             items(crossReferenceRows, key = { it.relationshipId }) { link ->
+                val sourceLineNumber = link.sourceRecordKey.removePrefix("tsv-line:").toIntOrNull()
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(
@@ -308,6 +309,24 @@ fun ExploreScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 7.dp)
                         )
+                        Text(
+                            "Source revision: ${link.sourceRevision ?: "Not recorded"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Source record: ${link.sourceRecordKey}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = {
+                                val lineAnchor = sourceLineNumber?.let { "#L$it" }.orEmpty()
+                                uriHandler.openUri(link.sourceRecordLocator + lineAnchor)
+                            }
+                        ) {
+                            Text(sourceLineNumber?.let { "View exact source record · line $it" } ?: "View source file")
+                        }
                         link.derivationMethod?.let {
                             Text(
                                 "Derivation: $it",
