@@ -213,6 +213,20 @@ class CrossReferencePackTest {
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
             )
+
+            CrossReferenceLoader.remove(context, app.db)
+            assertEquals(
+                "A removed pack must return to the available state",
+                CrossReferencePackPhase.AVAILABLE,
+                CrossReferenceLoadState.status.value.phase
+            )
+            assertEquals(0, graphDao.nodeCountForRelease(releaseId))
+            assertEquals(0, graphDao.edgeCountForRelease(releaseId))
+            assertEquals(0, app.db.provenanceDao().recordCountForRelease(releaseId))
+            assertEquals(null, app.db.resourceDao().activeRelease(resourceId))
+            app.db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                assertTrue("Removing the pack must preserve database integrity", !cursor.moveToFirst())
+            }
         } finally {
             payloadFile.delete()
         }

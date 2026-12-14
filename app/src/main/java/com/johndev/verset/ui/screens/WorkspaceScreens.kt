@@ -88,6 +88,7 @@ fun ExploreScreen(
     val history by repository.historyFlow().collectAsState(initial = emptyList())
     var shuffleSeed by rememberSaveable { mutableStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var confirmRemoveCrossReference by remember { mutableStateOf(false) }
     var clearHistoryError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -222,6 +223,10 @@ fun ExploreScreen(
                             "Installing ${crossReferenceStatus.processedRows} of ${crossReferenceStatus.totalRows} source records…",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        CrossReferencePackPhase.REMOVING -> Text(
+                            "Removing the installed offline pack…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         CrossReferencePackPhase.INSTALLED -> Text(
                             "Installed and integrity-checked. Cross-references are now available offline.",
                             style = MaterialTheme.typography.bodySmall
@@ -254,6 +259,15 @@ fun ExploreScreen(
                                     "Install offline pack"
                                 }
                             )
+                        }
+                    }
+                    if (crossReferenceStatus.phase == CrossReferencePackPhase.INSTALLED) {
+                        OutlinedButton(
+                            onClick = { confirmRemoveCrossReference = true },
+                            enabled = !crossReferenceStatus.isBusy,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        ) {
+                            Text("Remove offline pack")
                         }
                     }
                     TextButton(
@@ -533,6 +547,30 @@ fun ExploreScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmRemoveCrossReference) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveCrossReference = false },
+            title = { Text("Remove offline cross-references?") },
+            text = {
+                Text("This removes the downloaded cross-reference dataset and its graph records from this device. The bundled Bible, notes, bookmarks, highlights and other personal study data remain unchanged.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !crossReferenceStatus.isBusy,
+                    onClick = {
+                        confirmRemoveCrossReference = false
+                        app?.let { application ->
+                            CrossReferenceLoader.removeInBackground(context, application.db)
+                        }
+                    }
+                ) { Text("Remove pack") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveCrossReference = false }) { Text("Cancel") }
             }
         )
     }

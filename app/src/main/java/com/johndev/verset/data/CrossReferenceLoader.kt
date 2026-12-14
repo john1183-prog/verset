@@ -27,6 +27,7 @@ enum class CrossReferencePackPhase {
     DOWNLOADING,
     VERIFYING,
     INSTALLING,
+    REMOVING,
     INSTALLED,
     FAILED
 }
@@ -40,7 +41,8 @@ data class CrossReferencePackStatus(
     val isBusy: Boolean
         get() = phase == CrossReferencePackPhase.DOWNLOADING ||
             phase == CrossReferencePackPhase.VERIFYING ||
-            phase == CrossReferencePackPhase.INSTALLING
+            phase == CrossReferencePackPhase.INSTALLING ||
+            phase == CrossReferencePackPhase.REMOVING
 }
 
 object CrossReferenceLoadState {
@@ -71,6 +73,13 @@ object CrossReferenceLoadState {
             processedRows = processedRows,
             totalRows = totalRows,
             message = "Installing source records and passage relationships."
+        )
+    }
+
+    internal fun removing() {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.REMOVING,
+            message = "Removing the installed cross-reference pack."
         )
     }
 
@@ -230,6 +239,59 @@ object CrossReferenceLoader {
                 // Process shutdown or explicit cancellation leaves the staged release inactive.
             } catch (error: Exception) {
                 Log.e(TAG, "Background cross-reference installation failed", error)
+            }
+        }
+    }
+
+    suspend fun remove(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
+        installMutex.withLock {
+            CrossReferenceLoadState.removing()
+            try {
+                val manifest = readManifest(context)
+                val resourceId = manifest.getString("resourceId")
+                db.withTransaction {
+                    db.resourceDao().deactivateReleases(resourceId)
+                    val releases = db.resourceDao().releasesByResource(resourceId)
+                    for (release in releases) {
+                        db.resourceDao().deleteRelease(release.releaseId)
+                        check(db.resourceGraphDao().nodeCountForRelease(release.releaseId) == 0) {
+                            "Graph nodes remain after pack removal."
+                        }
+                        check(db.resourceGraphDao().edgeCountForRelease(release.releaseId) == 0) {
+                            "Graph edges remain after pack removal."
+                        }
+                        check(db.provenanceDao().recordCountForRelease(release.releaseId) == 0) {
+                            "Provenance records remain after pack removal."
+                        }
+                    }
+                    db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                        check(!cursor.moveToFirst()) {
+                            "Pack removal left a database foreign-key violation."
+                        }
+                    }
+                }
+                CrossReferenceLoadState.available("The offline cross-reference pack was removed. Scripture and personal study are unchanged.")
+            } catch (cancelled: CancellationException) {
+                CrossReferenceLoadState.available("Pack removal was cancelled.")
+                throw cancelled
+            } catch (failure: Exception) {
+                CrossReferenceLoadState.failed(
+                    failure.message ?: "The cross-reference pack could not be removed."
+                )
+                throw failure
+            }
+        }
+    }
+
+    fun removeInBackground(context: Context, db: AppDatabase) {
+        val appContext = context.applicationContext
+        applicationScope.launch {
+            try {
+                remove(appContext, db)
+            } catch (_: CancellationException) {
+                // Process shutdown leaves the database transaction rolled back.
+            } catch (error: Exception) {
+                Log.e(TAG, "Background cross-reference removal failed", error)
             }
         }
     }
