@@ -15,10 +15,9 @@ data class ReferenceMatch(val book: BookMeta, val chapter: Int, val verse: Int?)
  * straight to a book/chapter/verse instead of only full-text matching.
  *
  * Handles: "John 3:16", "John 3", "Genesis", "gen 1" (partial book name prefix),
- * "1 John 4", "Song of Solomon 2:1". Book matching is prefix-based — the shortest
- * book name that starts with the typed prefix wins on ambiguous input (e.g. "jo"
- * could mean Job, John, Joel, Jonah, or Joshua; Job wins since it's shortest).
- * That ambiguity is an accepted trade-off for a simple, fast, local-only parser.
+ * "1 John 4", "Song of Solomon 2:1". Partial book names are accepted only when
+ * the prefix identifies exactly one book. Ambiguous input never silently opens
+ * an arbitrary book.
  */
 fun parseReference(query: String, books: List<BookMeta>): ReferenceMatch? {
     val trimmed = query.trim()
@@ -39,12 +38,17 @@ fun parseReference(query: String, books: List<BookMeta>): ReferenceMatch? {
     if (bookPart.length < 2) return null
 
     val bookPartLower = bookPart.lowercase()
-    val book = books.find { it.name.lowercase() == bookPartLower }
-        ?: books.filter { it.name.lowercase().startsWith(bookPartLower) }.minByOrNull { it.name.length }
+    val exactBook = books.firstOrNull { it.name.lowercase() == bookPartLower }
+    val book = exactBook ?: books
+        .filter { it.name.lowercase().startsWith(bookPartLower) }
+        .singleOrNull()
         ?: return null
 
-    val safeChapter = (chapter ?: 1).coerceIn(1, book.chapterCount)
-    return ReferenceMatch(book, safeChapter, verse)
+    val resolvedChapter = chapter ?: 1
+    if (resolvedChapter !in 1..book.chapterCount) return null
+    if (verse != null && verse <= 0) return null
+
+    return ReferenceMatch(book, resolvedChapter, verse)
 }
 
 /**
