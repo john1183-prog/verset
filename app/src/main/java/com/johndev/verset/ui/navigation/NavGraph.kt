@@ -35,6 +35,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.data.StudyBackupManager
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.ui.screens.ExploreScreen
@@ -67,6 +68,7 @@ fun VersetNavGraph(
     repository: BibleRepository,
     studyRepository: StudyRepository,
     prefs: Prefs,
+    backupManager: StudyBackupManager,
     onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit
 ) {
     val navController: NavHostController = rememberNavController()
@@ -235,6 +237,7 @@ fun VersetNavGraph(
             composable("settings") {
                 SettingsScreen(
                     prefs = prefs,
+                    backupManager = backupManager,
                     onDarkModeChange = onDarkModeChange
                 )
             }

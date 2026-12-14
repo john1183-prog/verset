@@ -1,0 +1,95 @@
+package com.johndev.verset.data
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+@RunWith(AndroidJUnit4::class)
+class StudyBackupManagerTest {
+    @Test
+    fun personalStudyRecordsRoundTripWithoutChangingStableIds() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            val target = StudyTargetInput(
+                targetKey = "kjv-native:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world"
+            )
+            val noteId = repository.createNote(target, "God's love", "Study the context.")
+            val bookmarkId = repository.addBookmark(target, "Return here")
+            val highlightId = repository.addHighlight(
+                target, "so loved", 8, 16, "#FFF176"
+            )
+            val collectionId = repository.createCollection("Promises")
+            repository.addToCollection(collectionId, target)
+            val sessionId = repository.createSession("John study", target)
+
+            val output = ByteArrayOutputStream()
+            val manager = StudyBackupManager(db)
+            val exported = manager.exportTo(output)
+            assertTrue(exported.totalRecords >= 6)
+
+            repository.deleteNote(noteId)
+            repository.removeBookmark(target.targetKey)
+            repository.removeHighlight(highlightId)
+            repository.deleteCollection(collectionId)
+            repository.deleteSession(sessionId)
+            assertTrue(repository.notesFlow().first().isEmpty())
+            assertTrue(repository.bookmarksFlow().first().isEmpty())
+
+            val restored = manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
+            assertEquals(exported.tableCounts, restored.tableCounts)
+            assertEquals(noteId, repository.notesFlow().first().single().noteId)
+            assertEquals(bookmarkId, repository.bookmarksFlow().first().single().bookmarkId)
+            assertEquals(highlightId, repository.highlightsFlow().first().single().highlightId)
+            assertEquals(collectionId, repository.collectionsFlow().first().single().collectionId)
+            assertEquals(sessionId, repository.sessionsFlow().first().single().sessionId)
+            assertEquals("John 3:16", repository.notesFlow().first().single().targetReferences)
+            db.query("PRAGMA foreign_key_check").use { cursor ->
+                assertTrue("Restored study data must satisfy all foreign keys", !cursor.moveToFirst())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun invalidBackupIsRejectedBeforeExistingRecordsAreChanged() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Existing local note.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+            val malformed = output.toString("UTF-8")
+                .replace("\"study_targets\"", "\"unexpected_table\"")
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(malformed.toByteArray(Charsets.UTF_8)))
+            }
+            assertTrue("An incomplete table set must be rejected", failure.isFailure)
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+            assertEquals("Existing local note.", repository.notesFlow().first().single().body)
+        } finally {
+            db.close()
+        }
+    }
+}

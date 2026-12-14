@@ -9,11 +9,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.data.StudyBackupManager
 
 @Composable
 fun SettingsScreen(
     prefs: Prefs,
-    onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit
+    onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit,
+    backupManager: StudyBackupManager
 ) {
     var fontScale by remember { mutableFloatStateOf(prefs.fontScale) }
     var followSystem by remember { mutableStateOf(prefs.followSystemTheme) }
@@ -86,12 +88,6 @@ fun SettingsScreen(
         Spacer(Modifier.height(20.dp))
         Text("Backup and sync", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        Text(
-            "Cloud sync is unavailable in this build. Verset does not currently provide a tested full-database backup or restore workflow. " +
-                "Android device backup behaviour depends on your device and system settings. " +
-                "Reading and local study remain offline and do not require an account.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.secondary
-        )
+        StudyBackupSection(backupManager)
     }
 }

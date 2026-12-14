@@ -1,0 +1,213 @@
+package com.johndev.verset.data
+
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
+import androidx.sqlite.db.SupportSQLiteDatabase
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+
+/**
+ * Versioned, offline backup of user-authored study data.
+ *
+ * Scripture and verified resource packs are deliberately excluded. Restoring replaces
+ * the personal-study dataset as one SQLite transaction; a malformed backup cannot
+ * leave a partially restored library.
+ */
+class StudyBackupManager(private val database: AppDatabase) {
+    data class Summary(val tableCounts: Map<String, Int>) {
+        val totalRecords: Int get() = tableCounts.values.sum()
+    }
+
+    fun exportTo(output: OutputStream): Summary {
+        val sqlite = database.openHelper.writableDatabase
+        val root = JSONObject()
+            .put("format", FORMAT)
+            .put("version", VERSION)
+            .put("createdAt", System.currentTimeMillis())
+        val tables = JSONObject()
+        val counts = linkedMapOf<String, Int>()
+
+        for (table in EXPORT_ORDER) {
+            val tableJson = JSONObject()
+            val columns = tableColumns(sqlite, table)
+            val columnArray = JSONArray()
+            columns.forEach(columnArray::put)
+            val rows = JSONArray()
+            sqlite.query("SELECT * FROM ${quote(table)}").use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = JSONObject()
+                    columns.forEachIndexed { index, column ->
+                        row.put(column, cursorValue(cursor, index))
+                    }
+                    rows.put(row)
+                    require(rows.length() <= MAX_ROWS_PER_TABLE) {
+                        "The $table table exceeds the backup safety limit."
+                    }
+                }
+            }
+            tableJson.put("columns", columnArray).put("rows", rows)
+            tables.put(table, tableJson)
+            counts[table] = rows.length()
+        }
+
+        root.put("tables", tables)
+        val json = root.toString()
+        require(json.toByteArray(StandardCharsets.UTF_8).size <= MAX_BACKUP_BYTES) {
+            "Backup is larger than the supported 50 MB limit."
+        }
+        output.write(json.toByteArray(StandardCharsets.UTF_8))
+        output.flush()
+        return Summary(counts)
+    }
+
+    fun restoreFrom(input: InputStream): Summary {
+        val bytes = input.readBytes()
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BACKUP_BYTES) {
+            "Backup is empty or exceeds the supported 50 MB limit."
+        }
+        val root = JSONObject(String(bytes, StandardCharsets.UTF_8))
+        require(root.optString("format") == FORMAT) { "This is not a VerseWeb study backup." }
+        require(root.optInt("version", -1) == VERSION) { "This backup version is not supported." }
+        val tables = root.optJSONObject("tables")
+            ?: error("Backup is missing its study data.")
+        require(tables.length() == EXPORT_ORDER.size &&
+            EXPORT_ORDER.all(tables::has)) {
+            "Backup is incomplete or contains an unsupported table set."
+        }
+
+        val sqlite = database.openHelper.writableDatabase
+        val prepared = linkedMapOf<String, List<ContentValues>>()
+        val counts = linkedMapOf<String, Int>()
+
+        // Validate every table, column and row before touching existing user data.
+        for (table in EXPORT_ORDER) {
+            val tableJson = tables.getJSONObject(table)
+            val expectedColumns = tableColumns(sqlite, table)
+            val suppliedColumns = tableJson.getJSONArray("columns").toStringList()
+            require(suppliedColumns == expectedColumns) {
+                "The $table schema does not match this app version."
+            }
+            val rows = tableJson.getJSONArray("rows")
+            require(rows.length() <= MAX_ROWS_PER_TABLE) {
+                "The $table table exceeds the backup safety limit."
+            }
+            val values = ArrayList<ContentValues>(rows.length())
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                require(row.length() == expectedColumns.size &&
+                    expectedColumns.all(row::has)) {
+                    "A record in $table has missing or unexpected fields."
+                }
+                val content = ContentValues()
+                for (column in expectedColumns) {
+                    putJsonValue(content, column, row.get(column))
+                }
+                values += content
+            }
+            prepared[table] = values
+            counts[table] = values.size
+        }
+
+        sqlite.beginTransaction()
+        try {
+            for (table in DELETE_ORDER) {
+                sqlite.execSQL("DELETE FROM ${quote(table)}")
+            }
+            for (table in EXPORT_ORDER) {
+                val columns = tableColumns(sqlite, table)
+                for (row in prepared.getValue(table)) {
+                    val inserted = sqlite.insert(table, SQLiteDatabase.CONFLICT_ABORT, row)
+                    check(inserted != -1L) { "Could not restore a record in $table." }
+                }
+                check(columns.isNotEmpty())
+            }
+            sqlite.query("PRAGMA foreign_key_check").use { cursor ->
+                check(!cursor.moveToFirst()) {
+                    "The backup contains invalid study-data references."
+                }
+            }
+            sqlite.setTransactionSuccessful()
+        } finally {
+            sqlite.endTransaction()
+        }
+        return Summary(counts)
+    }
+
+    private fun tableColumns(db: SupportSQLiteDatabase, table: String): List<String> {
+        require(table in EXPORT_ORDER) { "Unsupported backup table." }
+        val columns = mutableListOf<String>()
+        db.query("PRAGMA table_info(${quote(table)})").use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) columns += cursor.getString(nameIndex)
+        }
+        check(columns.isNotEmpty()) { "Required study table $table is unavailable." }
+        return columns
+    }
+
+    private fun cursorValue(cursor: Cursor, index: Int): Any {
+        return when (cursor.getType(index)) {
+            Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+            Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
+            Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(index)
+            Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
+            Cursor.FIELD_TYPE_BLOB -> JSONObject()
+                .put(BLOB_MARKER, Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP))
+            else -> error("Unsupported SQLite value in backup.")
+        }
+    }
+
+    private fun putJsonValue(values: ContentValues, key: String, value: Any) {
+        when {
+            value === JSONObject.NULL -> values.putNull(key)
+            value is JSONObject && value.has(BLOB_MARKER) -> {
+                val encoded = value.getString(BLOB_MARKER)
+                val decoded = Base64.decode(encoded, Base64.DEFAULT)
+                require(Base64.encodeToString(decoded, Base64.NO_WRAP) == encoded) {
+                    "Backup contains invalid binary data."
+                }
+                values.put(key, decoded)
+            }
+            value is String -> values.put(key, value)
+            value is Boolean -> values.put(key, if (value) 1 else 0)
+            value is Int -> values.put(key, value)
+            value is Long -> values.put(key, value)
+            value is Double -> {
+                require(value.isFinite()) { "Backup contains a non-finite number." }
+                values.put(key, value)
+            }
+            value is Number -> values.put(key, value.toLong())
+            else -> error("Backup contains an unsupported value.")
+        }
+    }
+
+    private fun JSONArray.toStringList(): List<String> =
+        (0 until length()).map { getString(it) }
+
+    private fun quote(identifier: String): String {
+        require(identifier.matches(Regex("[a-z_]+"))) { "Invalid SQLite identifier." }
+        return "`$identifier`"
+    }
+
+    companion object {
+        private const val FORMAT = "verseweb-study-backup"
+        private const val VERSION = 1
+        private const val MAX_BACKUP_BYTES = 50 * 1024 * 1024
+        private const val MAX_ROWS_PER_TABLE = 100_000
+        private const val BLOB_MARKER = "__verseweb_blob_base64"
+
+        // Parents precede dependants on restore.
+        private val EXPORT_ORDER = listOf(
+            "study_targets", "study_notes", "tags", "study_collections", "study_sessions",
+            "note_targets", "tag_assignments", "bookmarks", "highlights", "collection_items",
+            "reading_events", "session_targets", "personal_relationships",
+            "study_workspace_states", "reading_positions"
+        )
+        // Dependants are cleared before their parents.
+        private val DELETE_ORDER = EXPORT_ORDER.asReversed()
+    }
+}

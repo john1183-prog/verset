@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.data.StudyBackupManager
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.ui.navigation.VersetNavGraph
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
         val app = application as VersetApp
         val repository = BibleRepository(app.db)
         val studyRepository = StudyRepository(app.db)
+        val backupManager = StudyBackupManager(app.db)
         val prefs = Prefs(this)
 
         setContent {
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
                         repository = repository,
                         studyRepository = studyRepository,
                         prefs = prefs,
+                        backupManager = backupManager,
                         onDarkModeChange = { follow, dark ->
                             prefs.followSystemTheme = follow
                             prefs.darkMode = dark
