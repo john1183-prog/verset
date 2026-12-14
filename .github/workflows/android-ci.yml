@@ -33,10 +33,23 @@ jobs:
           path: .ci/kjv-source
           persist-credentials: false
 
-      - name: Verify KJV source fidelity
+      - name: Checkout pinned cross-reference source for verification
+        uses: actions/checkout@v4
+        with:
+          repository: CrossReferences-org/bible-cross-references
+          ref: 1235f5c20924b122b67569a0bc767dba301d4e8c
+          path: .ci/crossreferences-source
+          sparse-checkout: |
+            tsv/crossreferences_kjv.tsv
+            json/bible_books.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify pinned Scripture and cross-reference sources
         run: |
           python3 -m unittest discover -s tools -p 'test_*.py'
           python3 tools/verify_kjv_assets.py --source-root .ci/kjv-source --assets-root app/src/main/assets
+          python3 tools/verify_crossreferences.py --source-root .ci/crossreferences-source --assets-root app/src/main/assets
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
