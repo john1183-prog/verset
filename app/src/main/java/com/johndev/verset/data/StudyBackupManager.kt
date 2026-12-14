@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -66,7 +67,7 @@ class StudyBackupManager(private val database: AppDatabase) {
     }
 
     fun restoreFrom(input: InputStream): Summary {
-        val bytes = input.readBytes()
+        val bytes = readBounded(input)
         require(bytes.isNotEmpty() && bytes.size <= MAX_BACKUP_BYTES) {
             "Backup is empty or exceeds the supported 50 MB limit."
         }
@@ -138,6 +139,22 @@ class StudyBackupManager(private val database: AppDatabase) {
         return Summary(counts)
     }
 
+    private fun readBounded(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= MAX_BACKUP_BYTES) {
+                "Backup is larger than the supported 20 MB limit."
+            }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
     private fun tableColumns(db: SupportSQLiteDatabase, table: String): List<String> {
         require(table in EXPORT_ORDER) { "Unsupported backup table." }
         val columns = mutableListOf<String>()
@@ -196,7 +213,7 @@ class StudyBackupManager(private val database: AppDatabase) {
     companion object {
         private const val FORMAT = "verseweb-study-backup"
         private const val VERSION = 1
-        private const val MAX_BACKUP_BYTES = 50 * 1024 * 1024
+        private const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
         private const val MAX_ROWS_PER_TABLE = 100_000
         private const val BLOB_MARKER = "__verseweb_blob_base64"
 
