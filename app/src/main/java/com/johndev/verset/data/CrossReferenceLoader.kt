@@ -625,6 +625,76 @@ object CrossReferenceLoader {
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
         }
+
+        // Provenance is part of the relationship's meaning. Protect the source
+        // record, derivation notes, limitations, attribution and licence metadata
+        // with the same fingerprint as the graph edges that depend on them.
+        val provenanceCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT provenanceRecordId, sourceId, resourceReleaseId, sourceRecordLocator,
+                   provenanceClass, derivationMethod, derivationVersion, limitations
+            FROM provenance_records
+            WHERE resourceReleaseId = ?
+            ORDER BY provenanceRecordId
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        provenanceCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("PROVENANCE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
+
+        val sourceCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
+            FROM provenance_sources
+            WHERE sourceId IN (
+                SELECT sourceId FROM provenance_records WHERE resourceReleaseId = ?
+            )
+            ORDER BY sourceId
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        sourceCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("SOURCE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
+
+        val resourceCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
+            FROM resources
+            WHERE resourceId = (
+                SELECT resourceId FROM resource_releases WHERE releaseId = ?
+            )
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        resourceCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("RESOURCE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
+
+        val releaseCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
+            FROM resource_releases
+            WHERE releaseId = ?
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        releaseCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("RELEASE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
         return digest.digest().toHex()
     }
 
