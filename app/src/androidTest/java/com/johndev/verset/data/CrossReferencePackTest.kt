@@ -75,7 +75,9 @@ class CrossReferencePackTest {
             assertEquals("CrossReferences.org Bible Cross-References", exploreSample.sourceName)
             assertEquals("CC-BY-4.0", exploreSample.licenseId)
             assertEquals("source_authored_cross_reference", exploreSample.provenanceClass)
-            assertTrue(exploreSample.sourceRecordLocator.isNotBlank())
+            assertTrue(exploreSample.sourceRevision?.matches(Regex("^[0-9a-f]{40}$")) == true)
+            assertTrue(exploreSample.sourceRecordKey.startsWith("tsv-line:"))
+            assertTrue(exploreSample.sourceRecordLocator.contains(exploreSample.sourceRevision!!))
 
             val genesis11 = app.db.verseDao().byReference(
                 bookIndex = 0,
