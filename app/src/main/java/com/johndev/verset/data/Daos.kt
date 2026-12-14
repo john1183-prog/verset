@@ -87,6 +87,24 @@ interface VerseDao {
           AND tu.unitType = 'verse'
         ORDER BY CAST(pa.startVerseLabel AS INTEGER) ASC
     """)
+    @Query("""
+        SELECT pa.bookOrder * 1000000 + CAST(pa.chapterLabel AS INTEGER) * 1000 + CAST(pa.startVerseLabel AS INTEGER) AS id,
+               pa.bookOrder AS bookIndex, b.name AS book,
+               CAST(pa.chapterLabel AS INTEGER) AS chapter, CAST(pa.startVerseLabel AS INTEGER) AS verse,
+               tu.text AS text, pa.stableKey AS passageKey
+        FROM text_units tu
+        INNER JOIN passage_anchors pa ON pa.id = tu.passageAnchorId
+        INNER JOIN books b ON b.bookKey = pa.bookKey
+        INNER JOIN bible_editions be ON be.editionId = pa.editionId
+        INNER JOIN resource_releases rr ON rr.releaseId = tu.resourceReleaseId
+        WHERE rr.isActive = 1 AND rr.isVerified = 1
+          AND be.editionId = 'verset.edition.kjv-bundled'
+          AND pa.bookOrder = :bookIndex
+          AND tu.unitType = 'verse'
+        ORDER BY CAST(pa.chapterLabel AS INTEGER), CAST(pa.startVerseLabel AS INTEGER)
+    """)
+    fun versesInBook(bookIndex: Int): Flow<List<Verse>>
+
     fun versesInChapter(bookIndex: Int, chapter: Int): Flow<List<Verse>>
 
     @Query("""
