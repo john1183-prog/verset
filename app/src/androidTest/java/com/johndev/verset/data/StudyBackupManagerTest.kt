@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -92,4 +93,52 @@ class StudyBackupManagerTest {
             db.close()
         }
     }
+    
+    @Test
+    fun restoreRollsBackWhenForeignKeyFailsAfterExistingDataWasDeleted() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            val target = StudyTargetInput(
+                targetKey = "kjv-native:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world"
+            )
+            repository.createNote(target, "Keep this note", "It must survive a failed restore.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            // This backup has the correct format, complete table set and column
+            // structure. Its bad target ID is only rejected when SQLite enforces
+            // the foreign key during the restore transaction.
+            val root = JSONObject(output.toString("UTF-8"))
+            val noteTargets = root.getJSONObject("tables")
+                .getJSONObject("note_targets")
+                .getJSONArray("rows")
+            assertTrue("The fixture must contain a linked note target", noteTargets.length() > 0)
+            noteTargets.getJSONObject(0).put("targetId", Long.MAX_VALUE)
+
+            val failure = runCatching {
+                manager.restoreFrom(
+                    ByteArrayInputStream(root.toString().toByteArray(Charsets.UTF_8))
+                )
+            }
+            assertTrue("A broken foreign key must abort restore", failure.isFailure)
+            val restoredNotes = repository.notesFlow().first()
+            assertEquals(1, restoredNotes.size)
+            assertEquals("Keep this note", restoredNotes.single().title)
+            assertEquals("It must survive a failed restore.", restoredNotes.single().body)
+            db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                assertTrue("Rollback must preserve a valid database", !cursor.moveToFirst())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
 }

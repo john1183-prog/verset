@@ -71,7 +71,7 @@ fun StudyBackupSection(manager: StudyBackupManager) {
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Back up notes, bookmarks, highlights, tags, collections, reading history and study sessions to a file. Scripture and verified resource packs are not included.",
+            "Back up notes, bookmarks, highlights, tags, collections, reading history and study sessions to a file. Scripture and verified resource packs are not included. The backup is an unencrypted JSON file; anyone who can open it can read your study data, so store it somewhere private.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.secondary
         )

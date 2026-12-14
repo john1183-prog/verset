@@ -33,7 +33,7 @@ class StudyBackupManager(private val database: AppDatabase) {
         val writer = JsonWriter(OutputStreamWriter(LimitedOutputStream(output), StandardCharsets.UTF_8))
         writer.setSerializeNulls(true)
 
-        // A single read transaction keeps all exported tables from representing
+        // A single SQLite transaction keeps all exported tables from representing
         // different moments if another part of the app changes study data mid-export.
         sqlite.beginTransaction()
         try {
