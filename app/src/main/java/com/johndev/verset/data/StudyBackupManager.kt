@@ -4,12 +4,15 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
+import android.util.JsonWriter
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 
 /**
@@ -26,50 +29,60 @@ class StudyBackupManager(private val database: AppDatabase) {
 
     fun exportTo(output: OutputStream): Summary {
         val sqlite = database.openHelper.writableDatabase
-        val root = JSONObject()
-            .put("format", FORMAT)
-            .put("version", VERSION)
-            .put("createdAt", System.currentTimeMillis())
-        val tables = JSONObject()
         val counts = linkedMapOf<String, Int>()
+        val writer = JsonWriter(OutputStreamWriter(LimitedOutputStream(output), StandardCharsets.UTF_8))
+        writer.isSerializeNulls = true
 
-        for (table in EXPORT_ORDER) {
-            val tableJson = JSONObject()
-            val columns = tableColumns(sqlite, table)
-            val columnArray = JSONArray()
-            columns.forEach { columnArray.put(it) }
-            val rows = JSONArray()
-            sqlite.query("SELECT * FROM ${quote(table)}").use { cursor ->
-                while (cursor.moveToNext()) {
-                    val row = JSONObject()
-                    columns.forEachIndexed { index, column ->
-                        row.put(column, cursorValue(cursor, index))
-                    }
-                    rows.put(row)
-                    require(rows.length() <= MAX_ROWS_PER_TABLE) {
-                        "The $table table exceeds the backup safety limit."
+        // A single read transaction keeps all exported tables from representing
+        // different moments if another part of the app changes study data mid-export.
+        sqlite.beginTransaction()
+        try {
+            writer.beginObject()
+                .name("format").value(FORMAT)
+                .name("version").value(VERSION)
+                .name("createdAt").value(System.currentTimeMillis())
+                .name("tables").beginObject()
+
+            for (table in EXPORT_ORDER) {
+                val columns = tableColumns(sqlite, table)
+                var rowCount = 0
+                writer.name(table).beginObject()
+                writer.name("columns").beginArray()
+                columns.forEach(writer::value)
+                writer.endArray()
+                writer.name("rows").beginArray()
+
+                sqlite.query("SELECT * FROM ${quote(table)}").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        rowCount++
+                        require(rowCount <= MAX_ROWS_PER_TABLE) {
+                            "The $table table exceeds the backup safety limit."
+                        }
+                        writer.beginObject()
+                        columns.forEachIndexed { index, column ->
+                            writer.name(column)
+                            writeCursorValue(writer, cursor, index)
+                        }
+                        writer.endObject()
                     }
                 }
+                writer.endArray().endObject()
+                counts[table] = rowCount
             }
-            tableJson.put("columns", columnArray).put("rows", rows)
-            tables.put(table, tableJson)
-            counts[table] = rows.length()
-        }
 
-        root.put("tables", tables)
-        val json = root.toString()
-        require(json.toByteArray(StandardCharsets.UTF_8).size <= MAX_BACKUP_BYTES) {
-            "Backup is larger than the supported 50 MB limit."
+            writer.endObject().endObject()
+            writer.flush()
+            sqlite.setTransactionSuccessful()
+        } finally {
+            sqlite.endTransaction()
         }
-        output.write(json.toByteArray(StandardCharsets.UTF_8))
-        output.flush()
         return Summary(counts)
     }
 
     fun restoreFrom(input: InputStream): Summary {
         val bytes = readBounded(input)
         require(bytes.isNotEmpty() && bytes.size <= MAX_BACKUP_BYTES) {
-            "Backup is empty or exceeds the supported 50 MB limit."
+            "Backup is empty or exceeds the supported 20 MB limit."
         }
         val root = JSONObject(String(bytes, StandardCharsets.UTF_8))
         require(root.optString("format") == FORMAT) { "This is not a VerseWeb study backup." }
@@ -120,12 +133,10 @@ class StudyBackupManager(private val database: AppDatabase) {
                 sqlite.execSQL("DELETE FROM ${quote(table)}")
             }
             for (table in EXPORT_ORDER) {
-                val columns = tableColumns(sqlite, table)
                 for (row in prepared.getValue(table)) {
                     val inserted = sqlite.insert(table, SQLiteDatabase.CONFLICT_ABORT, row)
                     check(inserted != -1L) { "Could not restore a record in $table." }
                 }
-                check(columns.isNotEmpty())
             }
             sqlite.query("PRAGMA foreign_key_check").use { cursor ->
                 check(!cursor.moveToFirst()) {
@@ -166,14 +177,16 @@ class StudyBackupManager(private val database: AppDatabase) {
         return columns
     }
 
-    private fun cursorValue(cursor: Cursor, index: Int): Any {
-        return when (cursor.getType(index)) {
-            Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
-            Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
-            Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(index)
-            Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
-            Cursor.FIELD_TYPE_BLOB -> JSONObject()
-                .put(BLOB_MARKER, Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP))
+    private fun writeCursorValue(writer: JsonWriter, cursor: Cursor, index: Int) {
+        when (cursor.getType(index)) {
+            Cursor.FIELD_TYPE_NULL -> writer.nullValue()
+            Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(index))
+            Cursor.FIELD_TYPE_FLOAT -> writer.value(cursor.getDouble(index))
+            Cursor.FIELD_TYPE_STRING -> writer.value(cursor.getString(index))
+            Cursor.FIELD_TYPE_BLOB -> writer.beginObject()
+                .name(BLOB_MARKER)
+                .value(Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP))
+                .endObject()
             else -> error("Unsupported SQLite value in backup.")
         }
     }
@@ -208,6 +221,30 @@ class StudyBackupManager(private val database: AppDatabase) {
     private fun quote(identifier: String): String {
         require(identifier.matches(Regex("[a-z_]+"))) { "Invalid SQLite identifier." }
         return "`$identifier`"
+    }
+
+    private inner class LimitedOutputStream(private val delegate: OutputStream) : OutputStream() {
+        private var written = 0
+
+        override fun write(value: Int) {
+            ensureCapacity(1)
+            delegate.write(value)
+            written++
+        }
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            ensureCapacity(length)
+            delegate.write(buffer, offset, length)
+            written += length
+        }
+
+        private fun ensureCapacity(additional: Int) {
+            require(additional >= 0 && written.toLong() + additional <= MAX_BACKUP_BYTES) {
+                "Backup is larger than the supported 20 MB limit."
+            }
+        }
+
+        override fun flush() = delegate.flush()
     }
 
     companion object {
