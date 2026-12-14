@@ -1069,9 +1069,31 @@ private fun WordInspectorSheet(
 ) {
     val scope = rememberCoroutineScope()
     var results by remember { mutableStateOf<List<Verse>>(emptyList()) }
+    var totalCount by remember { mutableStateOf(0) }
     var isSearching by remember { mutableStateOf(false) }
     var hasSearched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+
+    fun loadOccurrences(loadMore: Boolean) {
+        if (isSearching) return
+        scope.launch {
+            isSearching = true
+            searchError = null
+            try {
+                val offset = if (loadMore) results.size else 0
+                val page = repository.searchVerses(word, limit = 100, offset = offset)
+                results = if (loadMore) results + page.verses else page.verses
+                totalCount = page.totalCount
+                hasSearched = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                searchError = failure.message ?: "Could not search this word."
+            } finally {
+                isSearching = false
+            }
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -1092,24 +1114,8 @@ private fun WordInspectorSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(
-                enabled = !isSearching,
-                onClick = {
-                    scope.launch {
-                        isSearching = true
-                        searchError = null
-                        try {
-                            val result = repository.searchVerses(word, limit = 100)
-                            results = result.verses
-                            hasSearched = true
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            searchError = failure.message ?: "Could not search this word."
-                        } finally {
-                            isSearching = false
-                        }
-                    }
-                },
+                enabled = !isSearching && !hasSearched,
+                onClick = { loadOccurrences(loadMore = false) },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
             ) {
                 Text(if (isSearching) "Searching…" else "Find occurrences in Scripture")
@@ -1119,12 +1125,12 @@ private fun WordInspectorSheet(
             }
             if (hasSearched) {
                 Text(
-                    "${results.size} matching passages shown (up to 100).",
+                    "Showing ${results.size} of ${totalCount} matching passages.",
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
                 )
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                    items(results) { result ->
+                    items(results, key = { it.passageKey }) { result ->
                         TextButton(
                             onClick = { onOpenOccurrence(result) },
                             modifier = Modifier.fillMaxWidth()
@@ -1138,6 +1144,15 @@ private fun WordInspectorSheet(
                                 )
                             }
                         }
+                    }
+                }
+                if (results.size < totalCount) {
+                    TextButton(
+                        onClick = { loadOccurrences(loadMore = true) },
+                        enabled = !isSearching,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isSearching) "Loading…" else "Load 100 more")
                     }
                 }
             }
