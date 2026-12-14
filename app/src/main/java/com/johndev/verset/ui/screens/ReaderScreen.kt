@@ -168,9 +168,10 @@ fun ReaderScreen(
         debouncedQuery = searchQuery
     }
 
-    val versesFlow = remember(bookIndex, chapter, continuousReading) {
-        if (continuousReading) repository.bookFlow(bookIndex)
-        else repository.chapterFlow(bookIndex, chapter)
+    val versesFlow = if (continuousReading) {
+        remember(bookIndex) { repository.bookFlow(bookIndex) }
+    } else {
+        remember(bookIndex, chapter) { repository.chapterFlow(bookIndex, chapter) }
     }
     val verses by versesFlow.collectAsState(initial = emptyList())
     val taggedTargetKeys by studyRepository.taggedTargetKeysFlow().collectAsState(initial = emptyList())
@@ -305,7 +306,7 @@ fun ReaderScreen(
     LaunchedEffect(
         verses,
         bookIndex,
-        chapter,
+        if (continuousReading) 0 else chapter,
         activeSessionId,
         sessionsLoaded,
         restoredReadingScopeKey,
@@ -462,10 +463,16 @@ fun ReaderScreen(
                 },
                 actions = {
                     TextButton(onClick = {
+                        // Preserve the exact visible passage and offset when changing
+                        // presentation mode; changing the view must not move the reader.
+                        verses.getOrNull(listState.firstVisibleItemIndex)?.let { visibleVerse ->
+                            chapter = visibleVerse.chapter
+                            prefs.lastChapter = visibleVerse.chapter
+                            scrollToVerse = visibleVerse.verse
+                            pendingReadingOffset = listState.firstVisibleItemScrollOffset.toFloat()
+                        }
                         continuousReading = !continuousReading
                         prefs.continuousReading = continuousReading
-                        pendingReadingOffset = 0f
-                        scrollToVerse = 1
                     }) {
                         Text(if (continuousReading) "Chapter view" else "Continuous")
                     }
