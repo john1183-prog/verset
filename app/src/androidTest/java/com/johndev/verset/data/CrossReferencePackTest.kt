@@ -107,6 +107,43 @@ class CrossReferencePackTest {
                     "databaseBytes=${pageCount * pageSize}"
             )
             assertEquals(CrossReferencePackPhase.INSTALLED, CrossReferenceLoadState.status.value.phase)
+            assertTrue(
+                "The persisted graph should have its own content fingerprint",
+                requireNotNull(release).contentSha256?.matches(Regex("^[0-9a-f]{64}$")) == true
+            )
+
+            // Same row counts and valid foreign keys must not conceal edited graph content.
+            val firstNode = app.db.openHelper.readableDatabase.query(
+                "SELECT nodeKey, displayLabel FROM resource_nodes " +
+                    "WHERE resourceReleaseId = ? ORDER BY nodeKey LIMIT 1",
+                arrayOf(releaseId)
+            ).use { cursor ->
+                assertTrue("Expected at least one graph node", cursor.moveToFirst())
+                cursor.getString(0) to cursor.getString(1)
+            }
+            try {
+                app.db.openHelper.writableDatabase.execSQL(
+                    "UPDATE resource_nodes SET displayLabel = ? WHERE nodeKey = ?",
+                    arrayOf("tampered-label", firstNode.first)
+                )
+                CrossReferenceLoader.refresh(context, app.db)
+                assertEquals(
+                    "A modified graph must fail persisted-content verification",
+                    CrossReferencePackPhase.FAILED,
+                    CrossReferenceLoadState.status.value.phase
+                )
+            } finally {
+                app.db.openHelper.writableDatabase.execSQL(
+                    "UPDATE resource_nodes SET displayLabel = ? WHERE nodeKey = ?",
+                    arrayOf(firstNode.second, firstNode.first)
+                )
+            }
+            CrossReferenceLoader.refresh(context, app.db)
+            assertEquals(
+                "Restoring the original graph should restore the verified state",
+                CrossReferencePackPhase.INSTALLED,
+                CrossReferenceLoadState.status.value.phase
+            )
         } finally {
             payloadFile.delete()
         }
