@@ -112,6 +112,20 @@ class CrossReferencePackTest {
                 requireNotNull(release).contentSha256?.matches(Regex("^[0-9a-f]{64}$")) == true
             )
 
+            val refreshStartedAt = SystemClock.elapsedRealtime()
+            CrossReferenceLoader.refresh(context, app.db)
+            val refreshElapsedMs = SystemClock.elapsedRealtime() - refreshStartedAt
+            assertEquals(
+                "An untouched installed graph should pass startup verification",
+                CrossReferencePackPhase.INSTALLED,
+                CrossReferenceLoadState.status.value.phase
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Persisted graph + provenance startup verification took " +
+                    refreshElapsedMs + "ms on this emulator."
+            )
+
             // Same row counts and valid foreign keys must not conceal edited graph content.
             val firstNode = app.db.openHelper.readableDatabase.query(
                 "SELECT nodeKey, displayLabel FROM resource_nodes " +
@@ -141,6 +155,40 @@ class CrossReferencePackTest {
             CrossReferenceLoader.refresh(context, app.db)
             assertEquals(
                 "Restoring the original graph should restore the verified state",
+                CrossReferencePackPhase.INSTALLED,
+                CrossReferenceLoadState.status.value.phase
+            )
+
+            // Provenance is user-visible evidence, not decorative metadata. Changes
+            // to the source's derivation limitations must invalidate the pack too.
+            val provenanceRecord = app.db.openHelper.readableDatabase.query(
+                "SELECT provenanceRecordId, limitations FROM provenance_records " +
+                    "WHERE resourceReleaseId = ?",
+                arrayOf(releaseId)
+            ).use { cursor ->
+                assertTrue("Expected a pack-level provenance record", cursor.moveToFirst())
+                cursor.getString(0) to cursor.getString(1)
+            }
+            try {
+                app.db.openHelper.writableDatabase.execSQL(
+                    "UPDATE provenance_records SET limitations = ? WHERE provenanceRecordId = ?",
+                    arrayOf("tampered provenance", provenanceRecord.first)
+                )
+                CrossReferenceLoader.refresh(context, app.db)
+                assertEquals(
+                    "Modified provenance limitations must fail integrity verification",
+                    CrossReferencePackPhase.FAILED,
+                    CrossReferenceLoadState.status.value.phase
+                )
+            } finally {
+                app.db.openHelper.writableDatabase.execSQL(
+                    "UPDATE provenance_records SET limitations = ? WHERE provenanceRecordId = ?",
+                    arrayOf(provenanceRecord.second, provenanceRecord.first)
+                )
+            }
+            CrossReferenceLoader.refresh(context, app.db)
+            assertEquals(
+                "Restoring provenance must restore the verified state",
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
             )
