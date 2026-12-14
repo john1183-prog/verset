@@ -68,6 +68,20 @@ class BibleBootstrapTest {
         assertNotNull("Genesis 1:1 must resolve", genesis11)
         assertTrue(requireNotNull(genesis11).text.startsWith("In the beginning"))
 
+        val genesisContinuous = database.verseDao().versesInBook(bookIndex = 0).first()
+        assertEquals("Continuous Genesis reading should include all 1,533 verses", 1_533, genesisContinuous.size)
+        assertEquals("Continuous reading begins at Genesis 1:1", 1, genesisContinuous.first().chapter)
+        assertEquals(1, genesisContinuous.first().verse)
+        assertEquals("Continuous reading ends at Genesis 50:26", 50, genesisContinuous.last().chapter)
+        assertEquals(26, genesisContinuous.last().verse)
+        assertTrue(
+            "Continuous book results must be in canonical chapter/verse order",
+            genesisContinuous.zipWithNext().all { (before, after) ->
+                after.chapter > before.chapter ||
+                    (after.chapter == before.chapter && after.verse > before.verse)
+            }
+        )
+
         val john316 = database.verseDao().byReference(bookIndex = 42, chapter = 3, verse = 16)
         assertNotNull("John 3:16 should resolve through its edition-scoped passage anchor", john316)
         assertTrue(requireNotNull(john316).text.startsWith("For God so loved the world"))
