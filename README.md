@@ -1,6 +1,6 @@
-# Verset
+# VerseWeb
 
-Verset is an offline-first Android Bible reading and personal study app. The current implementation uses Kotlin, Jetpack Compose, Room and SQLite.
+VerseWeb is an offline-first Android Bible reading and personal study app. The current implementation uses Kotlin, Jetpack Compose, Room and SQLite.
 
 The active database redesign is being developed on the isolated branch `redesign/database-v2`. It is not merged into `main`.
 
@@ -43,7 +43,7 @@ Do not treat this experimental branch as a release build. It still needs latest-
 
 The old Firestore sync protocol is disabled. It serialized local Room entities, relied on local numeric IDs and did not provide a safe deletion-tombstone contract. Cloud sync must not be re-enabled until a versioned DTO protocol, stable cross-device IDs, conflict rules and deletion handling are implemented and tested.
 
-There is currently no new in-app full-database backup/restore workflow. Android device backup behaviour depends on the OS and device configuration; it is not a substitute for a tested Verset export/restore format.
+There is currently no new in-app full-database backup/restore workflow. Android device backup behaviour depends on the OS and device configuration; it is not a substitute for a tested VerseWeb export/restore format.
 
 ## Build and test
 
