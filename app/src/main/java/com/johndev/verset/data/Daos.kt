@@ -883,6 +883,27 @@ data class PassageAnchorLookup(
     val startVerseLabel: String
 )
 
+data class ExploreCrossReferenceView(
+    val sourceBookIndex: Int,
+    val sourceChapter: Int,
+    val sourceVerse: Int,
+    val sourcePhrase: String,
+    val targetBookIndex: Int,
+    val targetChapter: Int,
+    val targetVerse: Int,
+    val targetReference: String,
+    val relationshipType: String,
+    val sourceName: String,
+    val sourceUrl: String?,
+    val licenseId: String?,
+    val attribution: String?,
+    val sourceRevision: String?,
+    val provenanceClass: String,
+    val derivationMethod: String?,
+    val limitations: String?,
+    val sourceRecordLocator: String
+)
+
 data class CrossReferenceView(
     val sourceNodeKey: String,
     val sourceKey: String,
@@ -1005,6 +1026,44 @@ interface ResourceGraphDao {
         ORDER BY source.sourceKey ASC, target.sourceKey ASC
     """)
     fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>>
+
+    @Query("""
+        SELECT
+            sourceAnchor.bookOrder AS sourceBookIndex,
+            CAST(sourceAnchor.chapterLabel AS INTEGER) AS sourceChapter,
+            CAST(sourceAnchor.startVerseLabel AS INTEGER) AS sourceVerse,
+            source.displayLabel AS sourcePhrase,
+            targetAnchor.bookOrder AS targetBookIndex,
+            CAST(targetAnchor.chapterLabel AS INTEGER) AS targetChapter,
+            CAST(targetAnchor.startVerseLabel AS INTEGER) AS targetVerse,
+            target.displayLabel AS targetReference,
+            edge.relationshipType AS relationshipType,
+            provenanceSource.name AS sourceName,
+            provenanceSource.sourceUrl AS sourceUrl,
+            provenanceSource.licenseId AS licenseId,
+            provenanceSource.attribution AS attribution,
+            resourceRelease.sourceRevision AS sourceRevision,
+            provenance.provenanceClass AS provenanceClass,
+            provenance.derivationMethod AS derivationMethod,
+            provenance.limitations AS limitations,
+            provenance.sourceRecordLocator AS sourceRecordLocator
+        FROM relationship_edges edge
+        INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+        INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+        INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+        INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+        INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+        INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+        INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+        WHERE source.nodeType = 'phrase_anchor'
+          AND edge.relationshipType = 'cross_reference'
+          AND resourceRelease.isActive = 1
+          AND resourceRelease.isVerified = 1
+        ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
+                 CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun exploreCrossReferencePage(limit: Int, offset: Int): List<ExploreCrossReferenceView>
 }
 
 @Dao
