@@ -53,7 +53,7 @@ class ReferenceParserTest {
     @Test
     fun exactBookNameDefaultsToChapterOne() {
         val result = requireNotNull(parseReference("Revelation", books))
-        assertEquals(22, result.chapter)
+        assertEquals(1, result.chapter)
         assertNull(result.verse)
     }
 }
