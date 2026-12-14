@@ -83,6 +83,7 @@ fun ReaderScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchThisBookOnly by rememberSaveable { mutableStateOf(false) }
+    var continuousReading by rememberSaveable { mutableStateOf(prefs.continuousReading) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -167,7 +168,11 @@ fun ReaderScreen(
         debouncedQuery = searchQuery
     }
 
-    val verses by repository.chapterFlow(bookIndex, chapter).collectAsState(initial = emptyList())
+    val versesFlow = remember(bookIndex, chapter, continuousReading) {
+        if (continuousReading) repository.bookFlow(bookIndex)
+        else repository.chapterFlow(bookIndex, chapter)
+    }
+    val verses by versesFlow.collectAsState(initial = emptyList())
     val taggedTargetKeys by studyRepository.taggedTargetKeysFlow().collectAsState(initial = emptyList())
     val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
     val highlights by studyRepository.highlightsFlow().collectAsState(initial = emptyList())
@@ -255,9 +260,11 @@ fun ReaderScreen(
                 com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
                 activeSessionId
             ).first()
-            if (saved?.readingMode == "chapter") {
+            if (saved != null && saved.readingMode in setOf("chapter", "continuous")) {
                 val savedReference = parseReference(saved.referenceSnapshot, books)
                 if (savedReference != null) {
+                    continuousReading = saved.readingMode == "continuous"
+                    prefs.continuousReading = continuousReading
                     bookIndex = savedReference.book.bookIndex
                     chapter = savedReference.chapter
                     prefs.lastBookIndex = savedReference.book.bookIndex
@@ -280,13 +287,15 @@ fun ReaderScreen(
     LaunchedEffect(scrollToVerse, verses) {
         val target = scrollToVerse ?: return@LaunchedEffect
         if (verses.isEmpty()) return@LaunchedEffect
-        val idx = verses.indexOfFirst { it.verse == target }
+        val idx = verses.indexOfFirst {
+            it.chapter == chapter && it.verse == target
+        }
         if (idx >= 0) {
             listState.animateScrollToItem(
                 index = idx,
                 scrollOffset = pendingReadingOffset.roundToInt()
             )
-            highlightedVerseId = verseId(bookIndex, chapter, target)
+            highlightedVerseId = verses[idx].id
             scrollToVerse = null
             pendingReadingOffset = 0f
         }
@@ -311,16 +320,20 @@ fun ReaderScreen(
                 val firstVisibleVerse = verses.getOrNull(index) ?: return@collectLatest
                 if (
                     firstVisibleVerse.bookIndex != bookIndex ||
-                    firstVisibleVerse.chapter != chapter ||
+                    (!continuousReading && firstVisibleVerse.chapter != chapter) ||
                     firstVisibleVerse.passageKey.isBlank()
                 ) {
                     return@collectLatest
+                }
+                if (continuousReading && chapter != firstVisibleVerse.chapter) {
+                    chapter = firstVisibleVerse.chapter
+                    prefs.lastChapter = firstVisibleVerse.chapter
                 }
                 try {
                     studyRepository.saveReadingPosition(
                         editionId = com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
                         target = StudyTargetInput.fromVerse(firstVisibleVerse),
-                        readingMode = "chapter",
+                        readingMode = if (continuousReading) "continuous" else "chapter",
                         scrollOffset = offset.toFloat(),
                         sessionId = activeSessionId
                     )
@@ -356,13 +369,32 @@ fun ReaderScreen(
 
     fun goNext() {
         val book = currentBook ?: return
-        if (chapter < book.chapterCount) goToChapter(bookIndex, chapter + 1)
-        else (books.find { it.bookIndex == bookIndex + 1 } ?: books.firstOrNull())?.let { goToChapter(it.bookIndex, 1) }
+        if (continuousReading) {
+            (books.find { it.bookIndex > bookIndex } ?: books.firstOrNull())?.let {
+                goToChapter(it.bookIndex, 1)
+                listState.scrollToItem(0)
+            }
+        } else if (chapter < book.chapterCount) {
+            goToChapter(bookIndex, chapter + 1)
+        } else {
+            (books.find { it.bookIndex == bookIndex + 1 } ?: books.firstOrNull())?.let {
+                goToChapter(it.bookIndex, 1)
+            }
+        }
     }
 
     fun goPrevious() {
-        if (chapter > 1) goToChapter(bookIndex, chapter - 1)
-        else (books.find { it.bookIndex == bookIndex - 1 } ?: books.lastOrNull())?.let { goToChapter(it.bookIndex, it.chapterCount) }
+        if (continuousReading) {
+            (books.find { it.bookIndex < bookIndex } ?: books.lastOrNull())?.let {
+                goToChapter(it.bookIndex, it.chapterCount)
+            }
+        } else if (chapter > 1) {
+            goToChapter(bookIndex, chapter - 1)
+        } else {
+            (books.find { it.bookIndex == bookIndex - 1 } ?: books.lastOrNull())?.let {
+                goToChapter(it.bookIndex, it.chapterCount)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -425,6 +457,14 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    TextButton(onClick = {
+                        continuousReading = !continuousReading
+                        prefs.continuousReading = continuousReading
+                        pendingReadingOffset = 0f
+                        scrollToVerse = 1
+                    }) {
+                        Text(if (continuousReading) "Chapter view" else "Continuous")
+                    }
                     IconButton(onClick = onOpenGlobalSearch) {
                         Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                     }
@@ -503,7 +543,15 @@ fun ReaderScreen(
                     state = listState,
                     modifier = Modifier.weight(1f).padding(horizontal = 16.dp)
                 ) {
-                    itemsIndexed(verses, key = { _, v -> v.id }) { _, verse ->
+                    itemsIndexed(verses, key = { _, v -> v.id }) { index, verse ->
+                        if (continuousReading && (index == 0 || verses[index - 1].chapter != verse.chapter)) {
+                            Text(
+                                "Chapter ${verse.chapter}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)
+                            )
+                        }
                         val isTagged = taggedTargetKeySet.contains(verse.passageKey)
                         val isSelected = selectedVerseIds.contains(verse.id)
                         var showVerseMenu by remember { mutableStateOf(false) }
@@ -620,10 +668,10 @@ fun ReaderScreen(
                     ) {
                         OutlinedButton(onClick = { goPrevious() }) {
                             Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
-                            Text("Previous")
+                            Text(if (continuousReading) "Previous book" else "Previous")
                         }
                         OutlinedButton(onClick = { goNext() }) {
-                            Text("Next")
+                            Text(if (continuousReading) "Next book" else "Next")
                             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
                         }
                     }
