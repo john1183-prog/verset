@@ -39,6 +39,8 @@ data class StudyTargetInput(
                 textSnapshot = verse.text,
                 editionId = BibleResourceIds.KJV_EDITION,
                 referenceSchemeId = BibleResourceIds.KJV_REFERENCE_SCHEME,
+                bookKey = BibleResourceIds.KJV_BOOK_KEYS.getOrNull(verse.bookIndex)
+                    ?: error("Verse has an invalid KJV book index."),
                 bookIndexSnapshot = verse.bookIndex,
                 bookNameSnapshot = verse.book,
                 chapterLabel = verse.chapter.toString(),
@@ -442,6 +444,7 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
             db.studyNoteDao().unlinkTarget(noteId, target.id)
+            reclaimTargets(listOf(target.id))
         }
     }
 
@@ -456,7 +459,11 @@ class StudyRepository(private val db: AppDatabase) {
     }
 
     suspend fun deleteNote(noteId: String) {
-        db.studyNoteDao().deleteById(noteId)
+        db.withTransaction {
+            val targetIds = db.studyNoteDao().targetIdsForNote(noteId)
+            db.studyNoteDao().deleteById(noteId)
+            reclaimTargets(targetIds)
+        }
     }
 
     suspend fun addBookmark(target: StudyTargetInput, label: String? = null): String {
@@ -478,6 +485,7 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
             db.bookmarkDao().deleteForTarget(target.id)
+            reclaimTargets(listOf(target.id))
         }
     }
 
@@ -527,7 +535,11 @@ class StudyRepository(private val db: AppDatabase) {
     }
 
     suspend fun removeHighlight(highlightId: String) {
-        db.highlightDao().deleteById(highlightId)
+        db.withTransaction {
+            val highlight = db.highlightDao().byId(highlightId) ?: return@withTransaction
+            db.highlightDao().deleteById(highlightId)
+            reclaimTargets(listOf(highlight.targetId))
+        }
     }
 
     suspend fun createCollection(name: String, description: String? = null): String {
@@ -593,7 +605,11 @@ class StudyRepository(private val db: AppDatabase) {
     }
 
     suspend fun deleteCollection(collectionId: String) {
-        db.studyCollectionDao().deleteById(collectionId)
+        db.withTransaction {
+            val targetIds = db.studyCollectionDao().targetIdsForCollection(collectionId)
+            db.studyCollectionDao().deleteById(collectionId)
+            reclaimTargets(targetIds)
+        }
     }
 
     suspend fun addToCollection(collectionId: String, target: StudyTargetInput): Boolean {
@@ -632,6 +648,7 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val target = db.studyTargetDao().byKey(targetKey) ?: return@withTransaction
             db.studyCollectionDao().removeItem(collectionId, target.id)
+            reclaimTargets(listOf(target.id))
         }
     }
 
@@ -664,7 +681,18 @@ class StudyRepository(private val db: AppDatabase) {
     }
 
     suspend fun removeRelationship(relationshipId: String) {
-        db.personalRelationshipDao().deleteById(relationshipId)
+        db.withTransaction {
+            val targetIds = db.personalRelationshipDao().targetIdsForRelationship(relationshipId)
+            db.personalRelationshipDao().deleteById(relationshipId)
+            reclaimTargets(targetIds)
+        }
+    }
+
+    /** Reclaim only targets whose final owning or navigational reference has been removed. */
+    private suspend fun reclaimTargets(targetIds: Iterable<Long>) {
+        targetIds.distinct().forEach { targetId ->
+            db.studyTargetDao().deleteIfUnreferenced(targetId)
+        }
     }
 
     private suspend fun ensureTarget(input: StudyTargetInput, now: Long): Long {

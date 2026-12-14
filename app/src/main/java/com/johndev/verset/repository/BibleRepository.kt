@@ -42,7 +42,7 @@ class BibleRepository(private val db: AppDatabase) {
     suspend fun recordChapterView(bookIndex: Int, book: String, chapter: Int) {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val bookKey = KJV_BOOK_KEYS.getOrNull(bookIndex)
+            val bookKey = BibleResourceIds.KJV_BOOK_KEYS.getOrNull(bookIndex)
                 ?: error("Invalid KJV book index: $bookIndex")
             val key = "chapter:${BibleResourceIds.KJV_EDITION}:$bookKey:$chapter"
             val existing = db.studyTargetDao().byKey(key)
@@ -223,7 +223,13 @@ class BibleRepository(private val db: AppDatabase) {
     }
 
     suspend fun deleteTag(tag: Tag) {
-        db.tagDao().deleteById(tag.id)
+        db.withTransaction {
+            val targetIds = db.tagAssignmentDao().targetIdsForTag(tag.id)
+            db.tagDao().deleteById(tag.id)
+            targetIds.distinct().forEach { targetId ->
+                db.studyTargetDao().deleteIfUnreferenced(targetId)
+            }
+        }
     }
 
     suspend fun updateTag(tag: Tag) {
@@ -244,9 +250,13 @@ class BibleRepository(private val db: AppDatabase) {
     suspend fun mergeTag(sourceTag: Tag, targetTag: Tag) {
         if (sourceTag.id == targetTag.id) return
         db.withTransaction {
+            val formerTargetIds = db.tagAssignmentDao().targetIdsForTag(sourceTag.id)
             db.tagAssignmentDao().moveAssignments(sourceTag.id, targetTag.id)
             db.tagAssignmentDao().deleteForTag(sourceTag.id)
             db.tagDao().deleteById(sourceTag.id)
+            formerTargetIds.distinct().forEach { targetId ->
+                db.studyTargetDao().deleteIfUnreferenced(targetId)
+            }
         }
     }
 
@@ -256,7 +266,7 @@ class BibleRepository(private val db: AppDatabase) {
             val targetKey = verse.passageKey.ifBlank {
                 "legacy-kjv:${verse.bookIndex}:${verse.chapter}:${verse.verse}"
             }
-            val bookKey = KJV_BOOK_KEYS.getOrNull(verse.bookIndex)
+            val bookKey = BibleResourceIds.KJV_BOOK_KEYS.getOrNull(verse.bookIndex)
             val current = db.studyTargetDao().byKey(targetKey)
             val targetId = current?.id ?: db.studyTargetDao().insert(
                 StudyTargetEntity(
@@ -328,7 +338,12 @@ class BibleRepository(private val db: AppDatabase) {
 
     /** Removing a tag assignment does not delete notes attached to the passage. */
     suspend fun deleteEntry(entry: VerseTagEntry) {
-        db.tagAssignmentDao().deleteById(entry.id)
+        db.withTransaction {
+            val targetId = db.studyTargetDao().targetIdForAssignment(entry.id)
+                ?: return@withTransaction
+            db.tagAssignmentDao().deleteById(entry.id)
+            db.studyTargetDao().deleteIfUnreferenced(targetId)
+        }
     }
 
     private fun normalizeDisplayName(value: String): String =
@@ -344,14 +359,5 @@ class BibleRepository(private val db: AppDatabase) {
     private fun TagEntity.toTag(): Tag =
         Tag(id = id, name = name, colorHex = colorHex, createdAt = createdAt, stableId = stableId)
 
-    private companion object {
-        val KJV_BOOK_KEYS = listOf(
-            "GEN","EXO","LEV","NUM","DEU","JOS","JDG","RUT","1SA","2SA","1KI","2KI",
-            "1CH","2CH","EZR","NEH","EST","JOB","PSA","PRO","ECC","SNG","ISA","JER",
-            "LAM","EZK","DAN","HOS","JOL","AMO","OBA","JON","MIC","NAM","HAB","ZEP",
-            "HAG","ZEC","MAL","MAT","MRK","LUK","JHN","ACT","ROM","1CO","2CO","GAL",
-            "EPH","PHP","COL","1TH","2TH","1TI","2TI","TIT","PHM","HEB","JAS","1PE",
-            "2PE","1JN","2JN","3JN","JUD","REV"
-        )
-    }
+
 }

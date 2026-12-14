@@ -579,6 +579,7 @@ class StudyRepositoryTest {
             assertEquals("kjv-native:John:3:16", target.targetKey)
             assertEquals("verset.edition.kjv-bundled", target.editionId)
             assertEquals("verset.reference.kjv-bundled-native", target.referenceSchemeId)
+            assertEquals("JHN", target.bookKey)
 
             val tag = repository.getOrCreateTag("  grace   promises ")
             val sameTag = repository.getOrCreateTag("Grace promises")
@@ -619,6 +620,95 @@ class StudyRepositoryTest {
                 repository.taggedTargetKeysFlow().first()
             )
             assertEquals(1, repository.notesFlow().first().size)
+        } finally {
+            database.close()
+        }
+    }
+
+
+    @Test
+    fun deletingLastOwnerReclaimsTargetsButPreservesSharedTargets() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val bibleRepository = BibleRepository(database)
+            fun target(key: String) = StudyTargetInput(
+                targetKey = key, targetType = "passage",
+                referenceSnapshot = key, textSnapshot = "A sample passage"
+            )
+
+            val noteTarget = target("cleanup:note")
+            val noteId = repository.createNote(noteTarget, body = "Note body")
+            repository.unlinkNoteFromTarget(noteId, noteTarget.targetKey)
+            assertEquals(null, database.studyTargetDao().byKey(noteTarget.targetKey))
+            repository.deleteNote(noteId)
+
+            val deleteNoteTarget = target("cleanup:delete-note")
+            val deleteNoteId = repository.createNote(deleteNoteTarget, body = "Delete me")
+            repository.deleteNote(deleteNoteId)
+            assertEquals(null, database.studyTargetDao().byKey(deleteNoteTarget.targetKey))
+
+            val bookmarkTarget = target("cleanup:bookmark")
+            repository.addBookmark(bookmarkTarget)
+            repository.removeBookmark(bookmarkTarget.targetKey)
+            assertEquals(null, database.studyTargetDao().byKey(bookmarkTarget.targetKey))
+
+            val highlightTarget = target("cleanup:highlight")
+            val highlightId = repository.addHighlight(highlightTarget, "A sample")
+            repository.removeHighlight(highlightId)
+            assertEquals(null, database.studyTargetDao().byKey(highlightTarget.targetKey))
+
+            val collectionTarget = target("cleanup:collection-item")
+            val collectionId = repository.createCollection("Cleanup collection")
+            repository.addToCollection(collectionId, collectionTarget)
+            repository.removeFromCollection(collectionId, collectionTarget.targetKey)
+            assertEquals(null, database.studyTargetDao().byKey(collectionTarget.targetKey))
+
+            val collectionDeleteTarget = target("cleanup:collection-delete")
+            val collectionDeleteId = repository.createCollection("Delete collection")
+            repository.addToCollection(collectionDeleteId, collectionDeleteTarget)
+            repository.deleteCollection(collectionDeleteId)
+            assertEquals(null, database.studyTargetDao().byKey(collectionDeleteTarget.targetKey))
+
+            val relationSource = target("cleanup:relationship-source")
+            val relationTarget = target("cleanup:relationship-target")
+            val relationshipId = repository.relate(relationSource, relationTarget, "supports")
+            repository.removeRelationship(relationshipId)
+            assertEquals(null, database.studyTargetDao().byKey(relationSource.targetKey))
+            assertEquals(null, database.studyTargetDao().byKey(relationTarget.targetKey))
+
+            val tag = bibleRepository.getOrCreateTag("Temporary classification")
+            val taggedTarget = target("cleanup:tag-assignment")
+            bibleRepository.saveEntry(
+                com.johndev.verset.data.Verse(
+                    id = 0L, bookIndex = 42, book = "John", chapter = 3, verse = 16,
+                    text = "A sample passage", passageKey = taggedTarget.targetKey
+                ),
+                tag.id, ""
+            )
+            val assignment = bibleRepository.entriesForTag(tag.id).first().single()
+            bibleRepository.deleteEntry(assignment)
+            assertEquals(null, database.studyTargetDao().byKey(taggedTarget.targetKey))
+
+            val tagDeleteTarget = target("cleanup:tag-delete")
+            repository.saveTagAssignment(tagDeleteTarget, tag.id)
+            bibleRepository.deleteTag(tag)
+            assertEquals(null, database.studyTargetDao().byKey(tagDeleteTarget.targetKey))
+
+            val sharedTarget = target("cleanup:shared")
+            val sharedNote = repository.createNote(sharedTarget, body = "Keep this")
+            repository.addBookmark(sharedTarget)
+            repository.removeBookmark(sharedTarget.targetKey)
+            assertEquals(
+                "Removing one owner must not delete a target still linked to a note",
+                sharedTarget.targetKey,
+                database.studyTargetDao().byKey(sharedTarget.targetKey)?.targetKey
+            )
+            repository.deleteNote(sharedNote)
+            assertEquals(null, database.studyTargetDao().byKey(sharedTarget.targetKey))
         } finally {
             database.close()
         }

@@ -254,6 +254,9 @@ interface StudyTargetDao {
     @Query("SELECT targetId FROM tag_assignments WHERE id = :assignmentId LIMIT 1")
     suspend fun targetIdForAssignment(assignmentId: Long): Long?
 
+    @Query("SELECT targetId FROM tag_assignments WHERE tagId = :tagId")
+    suspend fun targetIdsForTag(tagId: Long): List<Long>
+
     /**
      * Removes a transient target only when no user-authored or history record
      * still references it. The active reading-position and session pointers
@@ -290,6 +293,9 @@ interface StudyNoteDao {
 
     @Query("SELECT * FROM study_notes WHERE noteId = :noteId LIMIT 1")
     suspend fun byId(noteId: String): StudyNoteEntity?
+
+    @Query("SELECT targetId FROM note_targets WHERE noteId = :noteId")
+    suspend fun targetIdsForNote(noteId: String): List<Long>
 
     @Query("DELETE FROM study_notes WHERE noteId = :noteId")
     suspend fun deleteById(noteId: String)
@@ -793,6 +799,9 @@ interface StudyCollectionDao {
     """)
     fun itemsFlow(collectionId: String): Flow<List<CollectionItemView>>
 
+    @Query("SELECT targetId FROM collection_items WHERE collectionId = :collectionId")
+    suspend fun targetIdsForCollection(collectionId: String): List<Long>
+
     @Query("DELETE FROM collection_items WHERE collectionId = :collectionId AND targetId = :targetId")
     suspend fun removeItem(collectionId: String, targetId: Long)
 
@@ -825,6 +834,13 @@ interface PersonalRelationshipDao {
     """)
     suspend fun find(sourceTargetId: Long, targetTargetId: Long, relationshipType: String): PersonalRelationshipEntity?
 
+    @Query("""
+        SELECT sourceTargetId FROM personal_relationships WHERE relationshipId = :relationshipId
+        UNION
+        SELECT targetTargetId FROM personal_relationships WHERE relationshipId = :relationshipId
+    """)
+    suspend fun targetIdsForRelationship(relationshipId: String): List<Long>
+
     @Query("DELETE FROM personal_relationships WHERE relationshipId = :relationshipId")
     suspend fun deleteById(relationshipId: String)
 }
@@ -835,6 +851,15 @@ object BibleResourceIds {
     const val KJV_REFERENCE_SCHEME = "verset.reference.kjv-bundled-native"
     const val KJV_CANON_PROFILE = "verset.canon.protestant-66"
     const val KJV_PROVENANCE_SOURCE = "verset.source.bundled-kjv"
+
+    val KJV_BOOK_KEYS = listOf(
+        "GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI",
+        "1CH", "2CH", "EZR", "NEH", "EST", "JOB", "PSA", "PRO", "ECC", "SNG", "ISA", "JER",
+        "LAM", "EZK", "DAN", "HOS", "JOL", "AMO", "OBA", "JON", "MIC", "NAM", "HAB", "ZEP",
+        "HAG", "ZEC", "MAL", "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL",
+        "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE",
+        "2PE", "1JN", "2JN", "3JN", "JUD", "REV"
+    )
 }
 
 @Dao
