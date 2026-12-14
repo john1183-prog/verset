@@ -146,6 +146,7 @@ class StudyRepository(private val db: AppDatabase) {
         db.withTransaction {
             val session = db.studySessionDao().byId(sessionId)
                 ?: error("Study session does not exist.")
+            val previousInspectorTargetId = db.studyWorkspaceStateDao().inspectorTargetId(sessionId)
             val inspectorTargetId = state.inspectorTarget?.let { ensureTarget(it, now) }
             db.studyWorkspaceStateDao().upsert(
                 StudyWorkspaceStateEntity(
@@ -162,6 +163,9 @@ class StudyRepository(private val db: AppDatabase) {
                 )
             )
             db.studySessionDao().update(session.copy(updatedAt = now))
+            previousInspectorTargetId
+                ?.takeIf { it != inspectorTargetId }
+                ?.let { reclaimTargets(listOf(it)) }
         }
     }
 
@@ -235,6 +239,17 @@ class StudyRepository(private val db: AppDatabase) {
             val scopeKey = sessionId ?: DEFAULT_READING_SCOPE
             val previous = db.readingPositionDao().byScope(editionId, scopeKey)
             db.readingPositionDao().delete(editionId, scopeKey)
+            if (sessionId != null && previous != null) {
+                val session = db.studySessionDao().byId(sessionId)
+                if (session?.currentTargetId == previous.targetId) {
+                    db.studySessionDao().update(
+                        session.copy(
+                            currentTargetId = db.readingPositionDao().latestTargetIdForSession(sessionId),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
             previous?.let { db.studyTargetDao().deleteIfUnreferenced(it.targetId) }
         }
     }

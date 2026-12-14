@@ -719,6 +719,9 @@ interface StudyWorkspaceStateDao {
         LIMIT 1
     """)
     fun stateFlow(sessionId: String): Flow<WorkspaceStateView?>
+
+    @Query("SELECT inspectorTargetId FROM study_workspace_states WHERE sessionId = :sessionId LIMIT 1")
+    suspend fun inspectorTargetId(sessionId: String): Long?
 }
 
 @Dao

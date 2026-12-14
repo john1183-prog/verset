@@ -714,6 +714,71 @@ class StudyRepositoryTest {
         }
     }
 
+
+    @Test
+    fun clearingWorkspaceInspectorAndSessionPositionReclaimsOnlyUnreferencedTargets() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val sessionId = repository.createSession("Workspace cleanup")
+            val inspectorTarget = StudyTargetInput(
+                "cleanup:inspector", "passage", "John 3:16", "A sample passage"
+            )
+            repository.updateWorkspaceState(
+                sessionId,
+                WorkspaceStateInput(
+                    activeDestination = "read",
+                    activeEditionId = null,
+                    exploreView = "list",
+                    searchQuery = null,
+                    searchScope = "all",
+                    searchOpen = false,
+                    inspectorTarget = inspectorTarget,
+                    inspectorExpanded = false
+                )
+            )
+            assertEquals(
+                inspectorTarget.targetKey,
+                database.studyTargetDao().byKey(inspectorTarget.targetKey)?.targetKey
+            )
+            repository.updateWorkspaceState(
+                sessionId,
+                WorkspaceStateInput(
+                    activeDestination = "read",
+                    activeEditionId = null,
+                    exploreView = "list",
+                    searchQuery = null,
+                    searchScope = "all",
+                    searchOpen = false,
+                    inspectorTarget = null,
+                    inspectorExpanded = false
+                )
+            )
+            assertEquals(null, database.studyTargetDao().byKey(inspectorTarget.targetKey))
+
+            val positionTarget = StudyTargetInput(
+                "cleanup:session-position", "passage", "Romans 8:5", "A sample passage"
+            )
+            repository.saveReadingPosition("test-edition", positionTarget, "chapter", 64f, sessionId)
+            assertEquals(
+                "Romans 8:5",
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
+            repository.clearReadingPosition("test-edition", sessionId)
+            assertEquals(null, repository.readingPositionFlow("test-edition", sessionId).first())
+            assertEquals(
+                null,
+                repository.sessionsFlow().first().single { it.sessionId == sessionId }.currentReference
+            )
+            assertEquals(null, database.studyTargetDao().byKey(positionTarget.targetKey))
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun invalidHighlightsAndEmptyNotesAreRejected() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
