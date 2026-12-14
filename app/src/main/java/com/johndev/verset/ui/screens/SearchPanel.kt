@@ -61,6 +61,7 @@ fun SearchPanel(
     searchTotalCount: Int = 0,
     searchCorrections: Map<String, String> = emptyMap(),
     searchLoading: Boolean = false,
+    searchError: String? = null,
     modifier: Modifier = Modifier
 ) {
     var level by remember { mutableStateOf<SearchLevel>(SearchLevel.Books) }
@@ -188,11 +189,19 @@ fun SearchPanel(
                             )
                             Spacer(Modifier.height(4.dp))
                         }
-                        Text(
-                            if (searchLoading) "Searching…"
-                            else "$searchTotalCount occurrence${if (searchTotalCount == 1) "" else "s"} in the KJV",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        if (searchError != null) {
+                            Text(
+                                searchError,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            Text(
+                                if (searchLoading) "Searching…"
+                                else "$searchTotalCount occurrence${if (searchTotalCount == 1) "" else "s"} in the KJV",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                     LazyColumn(Modifier.weight(if (showBookSuggestions) 0.6f else 1f)) {
                         lazyItems(searchResults, key = { it.id }) { verse ->

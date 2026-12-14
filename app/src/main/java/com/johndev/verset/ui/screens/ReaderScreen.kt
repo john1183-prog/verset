@@ -184,19 +184,42 @@ fun ReaderScreen(
     var searchTotalCount by remember { mutableStateOf(0) }
     var searchCorrections by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var searchLoading by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var readerSearchGeneration by remember { mutableStateOf(0) }
 
     LaunchedEffect(debouncedQuery, searchThisBookOnly, bookIndex) {
+        val generation = readerSearchGeneration + 1
+        readerSearchGeneration = generation
         val trimmed = debouncedQuery.trim()
         if (trimmed.length < 3) {
-            searchResults = emptyList(); searchTotalCount = 0; searchCorrections = emptyMap()
+            searchResults = emptyList()
+            searchTotalCount = 0
+            searchCorrections = emptyMap()
+            searchLoading = false
+            searchError = null
             return@LaunchedEffect
         }
         searchLoading = true
-        val result = repository.searchVerses(trimmed, if (searchThisBookOnly) bookIndex else null)
-        searchResults = result.verses
-        searchTotalCount = result.totalCount
-        searchCorrections = result.correctedWords
-        searchLoading = false
+        searchError = null
+        try {
+            val result = repository.searchVerses(trimmed, if (searchThisBookOnly) bookIndex else null)
+            if (generation != readerSearchGeneration) return@LaunchedEffect
+            searchResults = result.verses
+            searchTotalCount = result.totalCount
+            searchCorrections = result.correctedWords
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (generation == readerSearchGeneration) {
+                searchResults = emptyList()
+                searchTotalCount = 0
+                searchCorrections = emptyMap()
+                searchError = failure.message ?: "Scripture search failed."
+                android.util.Log.w("VersetReader", "Scripture search failed.", failure)
+            }
+        } finally {
+            if (generation == readerSearchGeneration) searchLoading = false
+        }
     }
 
     val referenceMatch = remember(searchQuery, books) { parseReference(searchQuery, books) }
@@ -499,6 +522,7 @@ fun ReaderScreen(
                 searchTotalCount = searchTotalCount,
                 searchCorrections = searchCorrections,
                 searchLoading = searchLoading,
+                searchError = searchError,
                 referenceMatch = referenceMatch,
                 onNavigate = { bIdx, ch, verseNum ->
                     goToChapter(bIdx, ch)
