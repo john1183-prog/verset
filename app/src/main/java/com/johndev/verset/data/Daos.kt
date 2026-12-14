@@ -884,6 +884,7 @@ data class PassageAnchorLookup(
 )
 
 data class ExploreCrossReferenceView(
+    val relationshipId: String,
     val sourceBookIndex: Int,
     val sourceChapter: Int,
     val sourceVerse: Int,
@@ -1029,6 +1030,7 @@ interface ResourceGraphDao {
 
     @Query("""
         SELECT
+            edge.relationshipId AS relationshipId,
             sourceAnchor.bookOrder AS sourceBookIndex,
             CAST(sourceAnchor.chapterLabel AS INTEGER) AS sourceChapter,
             CAST(sourceAnchor.startVerseLabel AS INTEGER) AS sourceVerse,
