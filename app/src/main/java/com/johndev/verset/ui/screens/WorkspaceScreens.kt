@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,8 +52,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import com.johndev.verset.VersetApp
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.data.BibleLoadState
+import com.johndev.verset.data.CrossReferenceLoadState
+import com.johndev.verset.data.CrossReferenceLoader
+import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.data.ReadingHistoryEntry
 import com.johndev.verset.data.VerseTagEntry
@@ -80,6 +88,12 @@ fun ExploreScreen(
     var confirmClearHistory by remember { mutableStateOf(false) }
     var clearHistoryError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val app = context.applicationContext as? VersetApp
+    val crossReferenceStatus by CrossReferenceLoadState.status.collectAsState()
+    val bibleLoading by BibleLoadState.isLoading.collectAsState()
+    val bibleError by BibleLoadState.errorMessage.collectAsState()
+    val uriHandler = LocalUriHandler.current
 
     // Use the device's local calendar day so the selection changes at local
     // midnight, not at an arbitrary UTC boundary.
@@ -121,11 +135,100 @@ fun ExploreScreen(
     ) {
         item {
             Text(
-                "Browse the canon. Passage relationships will appear here as verified study resources are installed.",
+                "Browse the canon. Open a verse in Read and choose Explore cross-references to follow source-backed links.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
             )
+        }
+
+        item {
+            Card(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "KJV cross-reference pack",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        "Optional 4.9 MB download. Install once to browse 63,676 source phrase records and 305,891 directed cross-reference links offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                    )
+                    if (bibleLoading) {
+                        Text(
+                            "Preparing the bundled KJV. Installation becomes available when Scripture loading finishes.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (bibleError != null) {
+                        Text(
+                            "The bundled KJV could not be loaded. Cross-references cannot be installed until Scripture loading is repaired.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else when (crossReferenceStatus.phase) {
+                        CrossReferencePackPhase.AVAILABLE -> Text(
+                            crossReferenceStatus.message ?: "Available to download. Internet is required only for installation.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        CrossReferencePackPhase.DOWNLOADING -> Text(
+                            "Downloading and checking the pinned source payload…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        CrossReferencePackPhase.VERIFYING -> Text(
+                            "Verifying SHA-256 and upstream Git blob checksums…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        CrossReferencePackPhase.INSTALLING -> Text(
+                            "Installing ${crossReferenceStatus.processedRows} of ${crossReferenceStatus.totalRows} source records…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        CrossReferencePackPhase.INSTALLED -> Text(
+                            "Installed and integrity-checked. Cross-references are now available offline.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        CrossReferencePackPhase.FAILED -> Text(
+                            crossReferenceStatus.message ?: "Installation failed. Scripture reading is unaffected.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (crossReferenceStatus.isBusy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                        )
+                    }
+                    if (crossReferenceStatus.phase != CrossReferencePackPhase.INSTALLED) {
+                        Button(
+                            onClick = {
+                                app?.let { application ->
+                                    CrossReferenceLoader.installInBackground(context, application.db)
+                                }
+                            },
+                            enabled = app != null && !crossReferenceStatus.isBusy && !bibleLoading && bibleError == null,
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                        ) {
+                            Text(
+                                if (crossReferenceStatus.phase == CrossReferencePackPhase.FAILED) {
+                                    "Retry installation"
+                                } else {
+                                    "Install offline pack"
+                                }
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            uriHandler.openUri(
+                                "https://github.com/CrossReferences-org/bible-cross-references"
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Source dataset · CC BY 4.0")
+                    }
+                }
+            }
         }
 
         item {

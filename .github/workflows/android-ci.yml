@@ -74,6 +74,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout pinned cross-reference test fixture
+        uses: actions/checkout@v4
+        with:
+          repository: CrossReferences-org/bible-cross-references
+          ref: 1235f5c20924b122b67569a0bc767dba301d4e8c
+          path: .ci/crossreferences-source
+          sparse-checkout: |
+            tsv/crossreferences_kjv.tsv
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage cross-reference instrumentation fixture
+        run: |
+          mkdir -p app/src/androidTest/assets
+          cp .ci/crossreferences-source/tsv/crossreferences_kjv.tsv app/src/androidTest/assets/kjv_crossreferences.tsv
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

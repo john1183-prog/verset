@@ -14,6 +14,8 @@ The active database redesign is being developed on the isolated branch `redesign
 - Review reading history.
 - Share verses as image cards and export saved material as PDFs.
 - Use the home-screen verse widget.
+- Inspect surface words and search their Scripture occurrences; no Hebrew/Greek lexicon or Strong's resource is claimed as installed.
+- Explore source-backed KJV cross-references after explicitly installing the optional resource pack.
 - Adjust reading typography and light/dark/system theme.
 
 The reader remains usable without an account or network connection. The database redesign does not introduce AI-generated Scripture links or interpretations.
@@ -31,7 +33,7 @@ Passage identity is scoped by edition and reference scheme. The old numeric KJV 
 
 The KJV installer streams the bundled verse JSON in batches, validates the complete input and checksum, and activates a release only after the transaction succeeds. FTS search and the typo dictionary are stored locally. Resource-owned data is designed to be removable without cascading into personal study records.
 
-The v2 schema includes future-facing tables for provenance-backed relationships, alignments, bookmarks, highlights, collections and study sessions. Not all of those modules have repository APIs or screens yet. The presence of a table is not evidence that a user-facing feature is complete.
+The v2 schema includes tables for provenance-backed relationships, alignments, bookmarks, highlights, collections and study sessions. The optional KJV cross-reference pack now has a pinned source manifest, integrity-checked importer, provenance-aware Reader sheet and emulator import test. Translation alignment, lexical resources and several other resource modules remain future work. The presence of a table is not evidence that a user-facing feature is complete.
 
 ### Clean-start behaviour
 
@@ -69,7 +71,13 @@ The bundled dataset is pinned to [aruljohn/Bible-kjv](https://github.com/aruljoh
 
 The upstream repository includes an MIT licence for its dataset contributions. That does not establish unrestricted worldwide distribution rights in the underlying Authorized Version text. Those rights remain territory-dependent and must be reviewed before release in each intended distribution market.
 
-No additional translation, lexical alignment or cross-reference dataset is approved for distribution yet. No relationship should be displayed as a source-backed fact until its dataset provenance and licence are established.
+The optional KJV cross-reference pack is source-reviewed and pinned to CrossReferences.org commit `1235f5c20924b122b67569a0bc767dba301d4e8c`. Its CC BY 4.0 attribution, validation counts, phrase-anchor limitations and installation integrity controls are documented in [the dataset review](docs/product/CROSS_REFERENCE_DATASET_REVIEW.md). The 4.9 MB payload is downloaded only after an explicit user action; after installation, its graph data works offline. No other translation, lexical alignment or Strong's dataset is approved for distribution yet.
+
+## Optional KJV cross-reference pack
+
+The cross-reference payload is not bundled in the APK. Explore offers an explicit one-time download of approximately 4.9 MB. The installer verifies the pinned payload's SHA-256 and Git blob SHA-1, validates all source and target references against the bundled KJV, writes an inactive release in batches, and activates it only after count and foreign-key checks pass. The installed graph is available offline. Reading and personal study do not require the pack or a network connection.
+
+The resource is TSK-derived and source-curated by CrossReferences.org. VerseWeb preserves its directed source-to-target associations and does not generate reciprocal links or interpretations. Phrase labels are not guaranteed to be unique exact text spans; they are shown as source labels, not automatic highlights. See the [full source and data-quality review](docs/product/CROSS_REFERENCE_DATASET_REVIEW.md).
 
 ## Project layout
 

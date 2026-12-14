@@ -323,7 +323,40 @@
     "2,476 phrase-anchor records have multiple occurrences in their source verse. VerseWeb must not infer a unique character offset from the label alone.",
     "Target ranges are stored as grouped reference labels and open at the first verse; the complete range remains visible in the label.",
     "Only the KJV cross-reference TSV and the 66-book abbreviation map are used. The upstream repository's Bible text files and other translation datasets are not imported by this resource.",
-    "CC BY 4.0 applies to this cross-reference dataset. Rights in the underlying Authorized Version text remain separate and territory-dependent."
+    "CC BY 4.0 applies to this cross-reference dataset. Rights in the underlying Authorized Version text remain separate and territory-dependent.",
+    "The original source-to-target direction is preserved. VerseWeb does not infer reciprocal or reverse relationships."
   ],
-  "retrievedAt": "2026-12-14"
+  "retrievedAt": "2026-12-14",
+  "format": {
+    "type": "tab-separated-values",
+    "encoding": "UTF-8",
+    "header": [
+      "book",
+      "chapter",
+      "verse",
+      "anchor",
+      "references"
+    ],
+    "rowMeaning": "One source verse and phrase-anchor label followed by pipe-delimited target reference groups."
+  },
+  "compatibility": {
+    "editionId": "verset.edition.kjv-bundled",
+    "canonProfile": "verset.canon.protestant-66",
+    "referenceScheme": "verset.reference.kjv-bundled",
+    "minimumDatabaseVersion": 2,
+    "requiredBundledVerseCount": 31102
+  },
+  "installation": {
+    "mode": "explicit-user-initiated-download",
+    "downloadSizeBytes": 4867940,
+    "requiresNetworkForInstall": true,
+    "offlineAfterInstall": true,
+    "payloadRetainedAfterInstall": false,
+    "resumableDownload": false
+  },
+  "publisherSignature": {
+    "available": false,
+    "trustAnchor": "The manifest is bundled in the signed VerseWeb application. The payload is pinned to an immutable upstream Git commit and checked against its SHA-256 digest and Git blob SHA-1 before import.",
+    "policy": "Do not accept user-supplied or arbitrary remote resource packs without a separate publisher-signature verification design."
+  }
 }

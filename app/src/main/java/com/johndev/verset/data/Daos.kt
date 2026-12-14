@@ -876,6 +876,35 @@ interface EditionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(edition: BibleEditionEntity)
 }
+data class PassageAnchorLookup(
+    val id: Long,
+    val bookOrder: Int,
+    val chapterLabel: String,
+    val startVerseLabel: String
+)
+
+data class CrossReferenceView(
+    val sourceNodeKey: String,
+    val sourceKey: String,
+    val anchorPhrase: String,
+    val targetReference: String,
+    val targetBookIndex: Int,
+    val targetChapter: Int,
+    val targetVerse: Int,
+    val relationshipType: String,
+    val directionality: String,
+    val sourceName: String,
+    val sourceUrl: String?,
+    val licenseId: String?,
+    val licenseUrl: String?,
+    val attribution: String?,
+    val sourceRevision: String?,
+    val provenanceClass: String,
+    val derivationMethod: String?,
+    val limitations: String?,
+    val sourceRecordLocator: String
+)
+
 @Dao
 interface ProvenanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -884,6 +913,9 @@ interface ProvenanceDao {
     suspend fun updateSource(source: ProvenanceSourceEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecord(record: ProvenanceRecordEntity)
+
+    @Query("SELECT COUNT(*) FROM provenance_records WHERE resourceReleaseId = :releaseId")
+    suspend fun recordCountForRelease(releaseId: String): Int
 }
 
 @Dao
@@ -902,6 +934,77 @@ interface ResourceGraphDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAlignmentMembers(members: List<PassageAlignmentMemberEntity>)
+
+    @Query("""
+        SELECT id, bookOrder, chapterLabel, startVerseLabel
+        FROM passage_anchors
+        WHERE editionId = :editionId
+    """)
+    suspend fun passageAnchorsForEdition(editionId: String): List<PassageAnchorLookup>
+
+    @Query("SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = :releaseId")
+    suspend fun nodeCountForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT COUNT(*)
+        FROM relationship_edges edge
+        INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+        WHERE source.resourceReleaseId = :releaseId
+    """)
+    suspend fun edgeCountForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT COUNT(*)
+        FROM relationship_edges edge
+        INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+        INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+        INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+        WHERE source.resourceReleaseId = :releaseId
+          AND (
+            target.resourceReleaseId != :releaseId
+            OR provenance.resourceReleaseId != :releaseId
+          )
+    """)
+    suspend fun invalidEdgeCountForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT
+            source.nodeKey AS sourceNodeKey,
+            source.sourceKey AS sourceKey,
+            source.displayLabel AS anchorPhrase,
+            target.displayLabel AS targetReference,
+            targetAnchor.bookOrder AS targetBookIndex,
+            CAST(targetAnchor.chapterLabel AS INTEGER) AS targetChapter,
+            CAST(targetAnchor.startVerseLabel AS INTEGER) AS targetVerse,
+            edge.relationshipType AS relationshipType,
+            edge.directionality AS directionality,
+            provenanceSource.name AS sourceName,
+            provenanceSource.sourceUrl AS sourceUrl,
+            provenanceSource.licenseId AS licenseId,
+            resource.licenseUrl AS licenseUrl,
+            provenanceSource.attribution AS attribution,
+            resourceRelease.sourceRevision AS sourceRevision,
+            provenance.provenanceClass AS provenanceClass,
+            provenance.derivationMethod AS derivationMethod,
+            provenance.limitations AS limitations,
+            provenance.sourceRecordLocator AS sourceRecordLocator
+        FROM resource_nodes source
+        INNER JOIN relationship_edges edge ON edge.sourceNodeKey = source.nodeKey
+        INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+        INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+        INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+        INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+        INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+        INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+        INNER JOIN resources resource ON resource.resourceId = resourceRelease.resourceId
+        WHERE sourceAnchor.stableKey = :passageKey
+          AND source.nodeType = 'phrase_anchor'
+          AND edge.relationshipType = 'cross_reference'
+          AND resourceRelease.isActive = 1
+          AND resourceRelease.isVerified = 1
+        ORDER BY source.sourceKey ASC, target.sourceKey ASC
+    """)
+    fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>>
 }
 
 @Dao

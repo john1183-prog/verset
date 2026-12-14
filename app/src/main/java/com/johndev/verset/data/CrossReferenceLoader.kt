@@ -1,0 +1,694 @@
+package com.johndev.verset.data
+
+import android.content.Context
+import android.util.Log
+import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
+
+enum class CrossReferencePackPhase {
+    AVAILABLE,
+    DOWNLOADING,
+    VERIFYING,
+    INSTALLING,
+    INSTALLED,
+    FAILED
+}
+
+data class CrossReferencePackStatus(
+    val phase: CrossReferencePackPhase = CrossReferencePackPhase.AVAILABLE,
+    val processedRows: Int = 0,
+    val totalRows: Int = 63_677,
+    val message: String? = null
+) {
+    val isBusy: Boolean
+        get() = phase == CrossReferencePackPhase.DOWNLOADING ||
+            phase == CrossReferencePackPhase.VERIFYING ||
+            phase == CrossReferencePackPhase.INSTALLING
+}
+
+object CrossReferenceLoadState {
+    private val _status = MutableStateFlow(CrossReferencePackStatus())
+    val status: StateFlow<CrossReferencePackStatus> = _status.asStateFlow()
+
+    internal fun available(message: String? = null) {
+        _status.value = CrossReferencePackStatus(message = message)
+    }
+
+    internal fun downloading() {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.DOWNLOADING,
+            message = "Downloading the pinned cross-reference dataset."
+        )
+    }
+
+    internal fun verifying() {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.VERIFYING,
+            message = "Checking the dataset checksum and source revision."
+        )
+    }
+
+    internal fun installing(processedRows: Int, totalRows: Int) {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.INSTALLING,
+            processedRows = processedRows,
+            totalRows = totalRows,
+            message = "Installing source records and passage relationships."
+        )
+    }
+
+    internal fun installed(totalRows: Int) {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.INSTALLED,
+            processedRows = totalRows,
+            totalRows = totalRows,
+            message = "Installed and integrity-checked."
+        )
+    }
+
+    internal fun failed(message: String) {
+        _status.value = CrossReferencePackStatus(
+            phase = CrossReferencePackPhase.FAILED,
+            message = message.take(240)
+        )
+    }
+}
+
+/**
+ * Installs a pinned, source-authored KJV cross-reference resource.
+ *
+ * The payload is downloaded only after an explicit user action. It is checked
+ * against both SHA-256 and its upstream Git blob SHA before database writes.
+ * Rows are committed in bounded batches into an inactive release. The release
+ * becomes visible only after all references, counts and foreign keys pass.
+ */
+object CrossReferenceLoader {
+    private const val TAG = "VerseWebCrossReferences"
+    private const val MANIFEST_ASSET =
+        "resource_packs/kjv_crossreferences_manifest.json"
+    private const val KJV_EDITION = BibleResourceIds.KJV_EDITION
+    private const val BATCH_SIZE = 1_000
+    private const val SOURCE_ID = "org.crossreferences.bible-cross-references"
+    private const val PROVENANCE_SUFFIX = ":provenance"
+
+    private val installMutex = Mutex()
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val targetReferencePattern = Regex("""^(.+?)\s+(\d+):(.+)$""")
+    private val verseRangePattern = Regex("""^(\d+)(?:-(\d+))?$""")
+
+    private data class VerifiedPayload(
+        val sha256: String,
+        val byteCount: Long
+    )
+
+    private data class ParsedTargetReference(
+        val bookOrder: Int,
+        val chapter: Int,
+        val firstVerse: Int,
+        val normalizedVerseSpec: String,
+        val expandedVerseCount: Int
+    )
+
+    suspend fun refresh(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
+        val manifest = readManifest(context)
+        val resourceId = manifest.getString("resourceId")
+        val releaseId = manifest.getString("releaseId")
+        val source = manifest.getJSONObject("source")
+        val expectedSha256 = source.getString("dataFileSha256")
+        val coverage = manifest.getJSONObject("coverage")
+        val expectedNodes = manifest.getJSONObject("transformation").getInt("totalNodes")
+        val expectedEdges = manifest.getJSONObject("transformation").getInt("totalEdges")
+        val active = db.resourceDao().activeRelease(resourceId)
+
+        if (
+            active?.releaseId == releaseId &&
+            active.isVerified &&
+            active.payloadSha256 == expectedSha256
+        ) {
+            val graph = db.resourceGraphDao()
+            val valid = graph.nodeCountForRelease(releaseId) == expectedNodes &&
+                graph.edgeCountForRelease(releaseId) == expectedEdges &&
+                graph.invalidEdgeCountForRelease(releaseId) == 0 &&
+                db.provenanceDao().recordCountForRelease(releaseId) == 1
+            if (valid) {
+                CrossReferenceLoadState.installed(coverage.getInt("rawSourceRecords"))
+            } else {
+                CrossReferenceLoadState.failed(
+                    "The installed cross-reference data failed its integrity checks. Reinstall it."
+                )
+            }
+        } else {
+            val message = if (active != null) {
+                "An earlier release remains installed. The current release is available as an update."
+            } else {
+                null
+            }
+            CrossReferenceLoadState.available(message)
+        }
+    }
+
+    suspend fun install(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
+        installMutex.withLock {
+            val manifest = readManifest(context)
+            val resourceId = manifest.getString("resourceId")
+            val releaseId = manifest.getString("releaseId")
+            val source = manifest.getJSONObject("source")
+            val coverage = manifest.getJSONObject("coverage")
+            val expectedSha256 = source.getString("dataFileSha256")
+            val expectedNodes = manifest.getJSONObject("transformation").getInt("totalNodes")
+            val expectedEdges = manifest.getJSONObject("transformation").getInt("totalEdges")
+            val active = db.resourceDao().activeRelease(resourceId)
+
+            if (
+                active?.releaseId == releaseId &&
+                active.isVerified &&
+                active.payloadSha256 == expectedSha256 &&
+                db.resourceGraphDao().nodeCountForRelease(releaseId) == expectedNodes &&
+                db.resourceGraphDao().edgeCountForRelease(releaseId) == expectedEdges &&
+                db.resourceGraphDao().invalidEdgeCountForRelease(releaseId) == 0 &&
+                db.provenanceDao().recordCountForRelease(releaseId) == 1
+            ) {
+                CrossReferenceLoadState.installed(coverage.getInt("rawSourceRecords"))
+                return@withLock
+            }
+
+            val stagedFile = try {
+                downloadPayload(context, source)
+            } catch (cancelled: CancellationException) {
+                CrossReferenceLoadState.available(
+                    "Download was cancelled. Scripture reading is unaffected."
+                )
+                throw cancelled
+            } catch (error: Exception) {
+                CrossReferenceLoadState.failed(
+                    error.message ?: "Could not download the cross-reference resource."
+                )
+                throw error
+            }
+            try {
+                installVerifiedFile(db, stagedFile, manifest)
+            } finally {
+                stagedFile.delete()
+            }
+        }
+    }
+
+    /**
+     * Starts installation in a process-scoped coroutine so navigating away from
+     * Explore does not cancel a user-requested resource installation.
+     */
+    fun installInBackground(context: Context, db: AppDatabase) {
+        val appContext = context.applicationContext
+        applicationScope.launch {
+            try {
+                install(appContext, db)
+            } catch (_: CancellationException) {
+                // Process shutdown or explicit cancellation leaves the staged release inactive.
+            } catch (error: Exception) {
+                Log.e(TAG, "Background cross-reference installation failed", error)
+            }
+        }
+    }
+
+    /** Test seam: exercises the same hash checks and importer without emulator network access. */
+    internal suspend fun installFromFile(context: Context, db: AppDatabase, sourceFile: File) =
+        withContext(Dispatchers.IO) {
+            installMutex.withLock {
+                val manifest = readManifest(context)
+                installVerifiedFile(db, sourceFile, manifest)
+            }
+        }
+
+    private suspend fun installVerifiedFile(
+        db: AppDatabase,
+        sourceFile: File,
+        manifest: JSONObject
+    ) {
+        try {
+            CrossReferenceLoadState.verifying()
+            val source = manifest.getJSONObject("source")
+            val verifiedPayload = verifyPayload(sourceFile, source)
+            val resourceId = manifest.getString("resourceId")
+            val releaseId = manifest.getString("releaseId")
+            val version = source.getString("commit").take(8)
+            val coverage = manifest.getJSONObject("coverage")
+            val transformation = manifest.getJSONObject("transformation")
+            val expectedRows = coverage.getInt("rawSourceRecords")
+            val expectedUniqueRows = coverage.getInt("uniqueSourceRecords")
+            val expectedSourceVerses = coverage.getInt("uniqueSourceVerses")
+            val expectedTargetGroups = coverage.getInt("uniqueTargetReferenceGroups")
+            val expectedEdges = coverage.getInt("directedEdgesAfterDeduplication")
+            val expectedExpandedVerses =
+                coverage.getInt("expandedTargetVerseReferencesAfterDeduplication")
+            val expectedDuplicateRows =
+                transformation.getInt("exactDuplicateSourceRowsRemoved")
+            val expectedDuplicateTargets =
+                transformation.getInt("duplicateTargetGroupsWithinSourceRowRemoved")
+            val expectedNodes = transformation.getInt("totalNodes")
+
+            val books = db.bookDao().booksForCanonOnce()
+            val bookIndexByName = books.associate { it.name to it.bookIndex }
+            require(books.size == 66) { "The bundled KJV canon is not ready." }
+
+            val bookIndexByAbbreviation = HashMap<String, Int>(66)
+            val bookMap = manifest.getJSONArray("bookMap")
+            for (index in 0 until bookMap.length()) {
+                val item = bookMap.getJSONObject(index)
+                val abbreviation = item.getString("abbreviation")
+                val bookName = item.getString("name")
+                val bookIndex = bookIndexByName[bookName]
+                    ?: error("The cross-reference source contains an unknown KJV book: $bookName")
+                require(bookIndexByAbbreviation.put(abbreviation, bookIndex) == null) {
+                    "Duplicate source book abbreviation: $abbreviation"
+                }
+            }
+            require(bookIndexByAbbreviation.size == 66) {
+                "The cross-reference book map must contain all 66 KJV books."
+            }
+
+            val anchorRows = db.resourceGraphDao().passageAnchorsForEdition(KJV_EDITION)
+            val anchorIds = HashMap<Triple<Int, Int, Int>, Long>(anchorRows.size)
+            for (anchor in anchorRows) {
+                val chapter = anchor.chapterLabel.toIntOrNull()
+                    ?: error("Invalid chapter label in a KJV passage anchor.")
+                val verse = anchor.startVerseLabel.toIntOrNull()
+                    ?: error("Invalid verse label in a KJV passage anchor.")
+                val key = Triple(anchor.bookOrder, chapter, verse)
+                require(anchorIds.put(key, anchor.id) == null) {
+                    "Duplicate KJV passage anchor: $key"
+                }
+            }
+            require(anchorIds.size == 31_102) {
+                "The complete bundled KJV must be installed before cross-references."
+            }
+
+            val resource = ResourceEntity(
+                resourceId = resourceId,
+                resourceType = manifest.getString("resourceType"),
+                name = manifest.getString("name"),
+                sourceUrl = source.getString("repository"),
+                licenseId = manifest.getJSONObject("license").getString("id"),
+                licenseUrl = manifest.getJSONObject("license").getString("url"),
+                attribution = manifest.getJSONObject("license").getString("attribution")
+            )
+            val provenanceSource = ProvenanceSourceEntity(
+                sourceId = SOURCE_ID,
+                sourceKey = "crossreferences-org:bible-cross-references",
+                name = "CrossReferences.org Bible Cross-References",
+                publisher = "CrossReferences.org",
+                sourceUrl = source.getString("repository"),
+                licenseId = manifest.getJSONObject("license").getString("id"),
+                attribution = manifest.getJSONObject("license").getString("attribution")
+            )
+            val provenanceRecordId = "$releaseId$PROVENANCE_SUFFIX"
+            val limitationsArray = manifest.getJSONArray("limitations")
+            val limitations = (0 until limitationsArray.length()).joinToString("\n") {
+                limitationsArray.getString(it)
+            }
+            val provenanceRecord = ProvenanceRecordEntity(
+                provenanceRecordId = provenanceRecordId,
+                sourceId = SOURCE_ID,
+                resourceReleaseId = releaseId,
+                sourceRecordLocator = source.getString("repository") + "/blob/" +
+                    source.getString("commit") + "/" + source.getString("dataFile"),
+                provenanceClass = "source_authored_cross_reference",
+                derivationMethod = transformation.getString("method"),
+                derivationVersion = source.getString("commit"),
+                limitations = limitations
+            )
+            val stagingRelease = ResourceReleaseEntity(
+                releaseId = releaseId,
+                resourceId = resourceId,
+                version = version,
+                sourceRevision = source.getString("commit"),
+                payloadSha256 = verifiedPayload.sha256,
+                installedAt = System.currentTimeMillis(),
+                isVerified = false,
+                isActive = false
+            )
+
+            val existingRelease = db.resourceDao().releaseById(releaseId)
+            db.withTransaction {
+                if (existingRelease != null) {
+                    db.resourceDao().deleteRelease(releaseId)
+                }
+                db.resourceDao().insertResource(resource)
+                db.resourceDao().updateResource(resource)
+                db.resourceDao().insertRelease(stagingRelease)
+                db.provenanceDao().insertSource(provenanceSource)
+                db.provenanceDao().updateSource(provenanceSource)
+                db.provenanceDao().insertRecord(provenanceRecord)
+            }
+
+            CrossReferenceLoadState.installing(0, expectedRows)
+            val seenSourceRows = HashSet<String>(expectedUniqueRows)
+            val seenSourceVerses = HashSet<Triple<Int, Int, Int>>(expectedSourceVerses)
+            val seenTargetGroups = HashSet<String>(expectedTargetGroups)
+            val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
+            val edgeBatch = ArrayList<RelationshipEdgeEntity>(BATCH_SIZE + 64)
+
+            var processedRows = 0
+            var uniqueRows = 0
+            var edgeCount = 0
+            var expandedVerseCount = 0
+            var duplicateTargetGroups = 0
+
+            suspend fun flushBatch() {
+                if (nodeBatch.isEmpty() && edgeBatch.isEmpty()) return
+                db.withTransaction {
+                    if (nodeBatch.isNotEmpty()) {
+                        db.resourceGraphDao().insertNodes(nodeBatch.toList())
+                    }
+                    if (edgeBatch.isNotEmpty()) {
+                        db.resourceGraphDao().insertEdges(edgeBatch.toList())
+                    }
+                }
+                nodeBatch.clear()
+                edgeBatch.clear()
+            }
+
+            sourceFile.bufferedReader(Charsets.UTF_8).use { reader: BufferedReader ->
+                val header = reader.readLine()
+                require(header == "book\tchapter\tverse\tanchor\treferences") {
+                    "Unexpected cross-reference TSV header."
+                }
+                var lineNumber = 1
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    lineNumber++
+                    val fields = line.split('\t')
+                    require(fields.size == 5) {
+                        "Cross-reference record $lineNumber has an invalid field count."
+                    }
+                    val abbreviation = fields[0]
+                    val chapter = fields[1].toIntOrNull()
+                        ?: error("Invalid source chapter on cross-reference record $lineNumber.")
+                    val verse = fields[2].toIntOrNull()
+                        ?: error("Invalid source verse on cross-reference record $lineNumber.")
+                    val anchorPhrase = fields[3].trim()
+                    val references = fields[4]
+                    require(anchorPhrase.isNotEmpty() && references.isNotBlank()) {
+                        "Empty phrase or target list on cross-reference record $lineNumber."
+                    }
+
+                    val sourceBookOrder = bookIndexByAbbreviation[abbreviation]
+                        ?: error("Unknown source book abbreviation on record $lineNumber.")
+                    val sourcePassage = Triple(sourceBookOrder, chapter, verse)
+                    val sourceAnchorId = anchorIds[sourcePassage]
+                        ?: error("Source passage does not exist in the bundled KJV: $sourcePassage")
+                    seenSourceVerses.add(sourcePassage)
+
+                    if (seenSourceRows.add(line)) {
+                        uniqueRows++
+                        val sourceNodeKey = "$releaseId:source:$lineNumber"
+                        nodeBatch += ResourceNodeEntity(
+                            nodeKey = sourceNodeKey,
+                            resourceReleaseId = releaseId,
+                            nodeType = "phrase_anchor",
+                            sourceKey = "tsv-line:$lineNumber",
+                            displayLabel = anchorPhrase,
+                            passageAnchorId = sourceAnchorId
+                        )
+
+                        val seenTargetsInRow = HashSet<String>()
+                        val targetGroups = references.split('|')
+                        for ((targetIndex, rawTarget) in targetGroups.withIndex()) {
+                            val parsed = parseTargetReference(
+                                rawTarget,
+                                bookIndexByAbbreviation,
+                                anchorIds
+                            )
+                            val targetBookKey = BibleResourceIds.KJV_BOOK_KEYS[parsed.bookOrder]
+                            val canonicalTargetKey =
+                                "$targetBookKey:${parsed.chapter}:${parsed.normalizedVerseSpec}"
+                            val targetNodeKey = "$releaseId:target:$canonicalTargetKey"
+                            val targetAnchorId = anchorIds[
+                                Triple(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
+                            ] ?: error("Target passage does not exist in the bundled KJV: $rawTarget")
+
+                            if (seenTargetGroups.add(canonicalTargetKey)) {
+                                nodeBatch += ResourceNodeEntity(
+                                    nodeKey = targetNodeKey,
+                                    resourceReleaseId = releaseId,
+                                    nodeType = "passage_reference",
+                                    sourceKey = "target:$canonicalTargetKey",
+                                    displayLabel = rawTarget.trim(),
+                                    passageAnchorId = targetAnchorId
+                                )
+                            }
+
+                            if (!seenTargetsInRow.add(canonicalTargetKey)) {
+                                duplicateTargetGroups++
+                                continue
+                            }
+
+                            edgeBatch += RelationshipEdgeEntity(
+                                relationshipId = "$releaseId:edge:$lineNumber:$targetIndex",
+                                sourceNodeKey = sourceNodeKey,
+                                targetNodeKey = targetNodeKey,
+                                relationshipType = "cross_reference",
+                                directionality = "directed",
+                                provenanceRecordId = provenanceRecordId
+                            )
+                            edgeCount++
+                            expandedVerseCount += parsed.expandedVerseCount
+                        }
+                    }
+
+                    processedRows++
+                    if (nodeBatch.size >= BATCH_SIZE || edgeBatch.size >= BATCH_SIZE) {
+                        flushBatch()
+                    }
+                    if (processedRows % 250 == 0) {
+                        CrossReferenceLoadState.installing(processedRows, expectedRows)
+                    }
+                }
+            }
+            flushBatch()
+
+            require(processedRows == expectedRows) {
+                "Expected $expectedRows source rows, imported $processedRows."
+            }
+            require(uniqueRows == expectedUniqueRows) {
+                "Expected $expectedUniqueRows unique source rows, imported $uniqueRows."
+            }
+            require(seenSourceVerses.size == expectedSourceVerses) {
+                "Unexpected source passage coverage: ${seenSourceVerses.size}."
+            }
+            require(seenTargetGroups.size == expectedTargetGroups) {
+                "Expected $expectedTargetGroups target groups, found ${seenTargetGroups.size}."
+            }
+            require(edgeCount == expectedEdges) {
+                "Expected $expectedEdges cross-reference edges, imported $edgeCount."
+            }
+            require(expandedVerseCount == expectedExpandedVerses) {
+                "Unexpected expanded target reference count: $expandedVerseCount."
+            }
+            require(processedRows - uniqueRows == expectedDuplicateRows) {
+                "Unexpected duplicate source row count."
+            }
+            require(duplicateTargetGroups == expectedDuplicateTargets) {
+                "Unexpected duplicate target group count: $duplicateTargetGroups."
+            }
+
+            val graphDao = db.resourceGraphDao()
+            val actualNodeCount = graphDao.nodeCountForRelease(releaseId)
+            val actualEdgeCount = graphDao.edgeCountForRelease(releaseId)
+            val invalidEdges = graphDao.invalidEdgeCountForRelease(releaseId)
+            val provenanceCount = db.provenanceDao().recordCountForRelease(releaseId)
+            require(actualNodeCount == expectedNodes) {
+                "Expected $expectedNodes graph nodes, stored $actualNodeCount."
+            }
+            require(actualEdgeCount == expectedEdges) {
+                "Expected $expectedEdges graph edges, stored $actualEdgeCount."
+            }
+            require(invalidEdges == 0) {
+                "The graph contains $invalidEdges cross-release edges."
+            }
+            require(provenanceCount == 1) {
+                "The resource must have exactly one pack-level provenance record."
+            }
+
+            db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                require(!cursor.moveToFirst()) {
+                    "Foreign-key validation failed after cross-reference installation."
+                }
+            }
+
+            db.withTransaction {
+                db.resourceDao().deactivateReleases(resourceId)
+                db.resourceDao().updateRelease(
+                    stagingRelease.copy(isVerified = true, isActive = true)
+                )
+            }
+            CrossReferenceLoadState.installed(expectedRows)
+            Log.i(
+                TAG,
+                "Installed $actualNodeCount nodes and $actualEdgeCount edges " +
+                    "from ${verifiedPayload.byteCount} verified bytes."
+            )
+        } catch (cancelled: CancellationException) {
+            CrossReferenceLoadState.available("Installation was cancelled. Scripture reading is unaffected.")
+            throw cancelled
+        } catch (error: Exception) {
+            CrossReferenceLoadState.failed(
+                error.message ?: "Cross-reference installation failed."
+            )
+            Log.e(TAG, "Cross-reference resource installation failed", error)
+            throw error
+        }
+    }
+
+    private suspend fun downloadPayload(context: Context, source: JSONObject): File {
+        CrossReferenceLoadState.downloading()
+        val expectedBytes = source.getLong("dataFileSizeBytes")
+        val url = URL(source.getString("rawDataUrl"))
+        require(url.protocol == "https" && url.host == "raw.githubusercontent.com") {
+            "The cross-reference payload URL is not an approved HTTPS source."
+        }
+        val connection = url.openConnection() as HttpURLConnection
+        val destination = File(
+            context.cacheDir,
+            "verseweb-crossrefs-${source.getString("commit").take(8)}.tsv.part"
+        )
+        destination.delete()
+
+        try {
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 180_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "VerseWeb-Android")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            require(connection.responseCode == HttpURLConnection.HTTP_OK) {
+                "The cross-reference server returned HTTP ${connection.responseCode}."
+            }
+            val declaredLength = connection.contentLengthLong
+            if (declaredLength > 0) {
+                require(declaredLength == expectedBytes) {
+                    "The downloaded resource has an unexpected content length."
+                }
+            }
+
+            connection.inputStream.use { input ->
+                destination.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            require(destination.length() == expectedBytes) {
+                "The cross-reference download was incomplete."
+            }
+            return destination
+        } catch (error: Exception) {
+            destination.delete()
+            throw error
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun verifyPayload(file: File, source: JSONObject): VerifiedPayload {
+        val expectedBytes = source.getLong("dataFileSizeBytes")
+        require(file.isFile && file.length() == expectedBytes) {
+            "The cross-reference payload has an unexpected size."
+        }
+
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val gitBlobSha1 = MessageDigest.getInstance("SHA-1")
+        gitBlobSha1.update("blob $expectedBytes\u0000".toByteArray(Charsets.US_ASCII))
+
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                sha256.update(buffer, 0, count)
+                gitBlobSha1.update(buffer, 0, count)
+            }
+        }
+
+        val actualSha256 = sha256.digest().toHex()
+        val actualGitBlobSha1 = gitBlobSha1.digest().toHex()
+        require(actualSha256 == source.getString("dataFileSha256")) {
+            "Cross-reference SHA-256 verification failed."
+        }
+        require(actualGitBlobSha1 == source.getString("dataFileGitBlobSha")) {
+            "Cross-reference upstream Git blob verification failed."
+        }
+        return VerifiedPayload(actualSha256, expectedBytes)
+    }
+
+    private fun parseTargetReference(
+        reference: String,
+        bookIndexByAbbreviation: Map<String, Int>,
+        anchorIds: Map<Triple<Int, Int, Int>, Long>
+    ): ParsedTargetReference {
+        val match = targetReferencePattern.matchEntire(reference.trim())
+            ?: error("Malformed target reference: $reference")
+        val bookOrder = bookIndexByAbbreviation[match.groupValues[1]]
+            ?: error("Unknown target book in reference: $reference")
+        val chapter = match.groupValues[2].toIntOrNull()
+            ?: error("Invalid target chapter in reference: $reference")
+        require(chapter > 0) { "Invalid target chapter in reference: $reference" }
+
+        var firstVerse: Int? = null
+        var expandedCount = 0
+        val normalizedParts = ArrayList<String>()
+        for (rawPart in match.groupValues[3].split(',')) {
+            val part = rawPart.trim()
+            val range = verseRangePattern.matchEntire(part)
+                ?: error("Malformed target verse range in reference: $reference")
+            val start = range.groupValues[1].toIntOrNull()
+                ?: error("Invalid target verse in reference: $reference")
+            val end = range.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: start
+            require(start > 0 && end >= start) {
+                "Invalid target verse range in reference: $reference"
+            }
+            if (firstVerse == null) firstVerse = start
+            for (verse in start..end) {
+                require(anchorIds.containsKey(Triple(bookOrder, chapter, verse))) {
+                    "Target verse does not exist in the bundled KJV: $reference"
+                }
+            }
+            expandedCount += end - start + 1
+            normalizedParts += if (start == end) start.toString() else "$start-$end"
+        }
+
+        return ParsedTargetReference(
+            bookOrder = bookOrder,
+            chapter = chapter,
+            firstVerse = firstVerse ?: error("Target reference has no verses: $reference"),
+            normalizedVerseSpec = normalizedParts.joinToString(","),
+            expandedVerseCount = expandedCount
+        )
+    }
+
+    private fun readManifest(context: Context): JSONObject =
+        context.assets.open(MANIFEST_ASSET).bufferedReader().use { reader ->
+            JSONObject(reader.readText())
+        }
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
+}

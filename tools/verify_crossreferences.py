@@ -83,6 +83,29 @@ def verify(assets_root: Path, source_root: Path) -> dict[str, int | str]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     source = manifest["source"]
+    expected_commit = "1235f5c20924b122b67569a0bc767dba301d4e8c"
+    expected_repository = "https://github.com/CrossReferences-org/bible-cross-references"
+    expected_data_path = "tsv/crossreferences_kjv.tsv"
+    expected_book_map_path = "json/bible_books.json"
+    expected_raw_url = (
+        "https://raw.githubusercontent.com/CrossReferences-org/bible-cross-references/"
+        f"{expected_commit}/{expected_data_path}"
+    )
+    if source["commit"] != expected_commit:
+        raise ValueError("Cross-reference source revision is not the approved pinned commit")
+    if source["repository"] != expected_repository:
+        raise ValueError("Cross-reference repository does not match the reviewed source")
+    if source["dataFile"] != expected_data_path or source["bookMapFile"] != expected_book_map_path:
+        raise ValueError("Cross-reference source file paths differ from the reviewed manifest")
+    if source["rawDataUrl"] != expected_raw_url:
+        raise ValueError("Cross-reference download URL is not pinned to the approved commit")
+    if manifest["license"]["id"] != "CC-BY-4.0":
+        raise ValueError("Unexpected cross-reference dataset licence identifier")
+    licence_notice = assets_root / manifest["license"]["noticeAsset"]
+    if not licence_notice.is_file() or "Creative Commons Attribution 4.0" not in licence_notice.read_text(
+        encoding="utf-8"
+    ):
+        raise ValueError("The bundled CC BY 4.0 licence notice is missing or incomplete")
     data_path = source_root / source["dataFile"]
     book_map_path = source_root / source["bookMapFile"]
     data_bytes = data_path.read_bytes()

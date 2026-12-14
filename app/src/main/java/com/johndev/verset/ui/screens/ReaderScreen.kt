@@ -33,12 +33,16 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.data.CrossReferenceLoadState
+import com.johndev.verset.data.CrossReferencePackPhase
+import com.johndev.verset.data.CrossReferenceView
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.data.StudySessionView
 import com.johndev.verset.data.Verse
@@ -85,6 +89,7 @@ fun ReaderScreen(
     var verseToStudy by remember { mutableStateOf<Verse?>(null) }
     var wordListVerse by remember { mutableStateOf<Verse?>(null) }
     var wordInspector by remember { mutableStateOf<Pair<Verse, String>?>(null) }
+    var crossReferenceVerse by remember { mutableStateOf<Verse?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchThisBookOnly by rememberSaveable { mutableStateOf(false) }
@@ -698,13 +703,13 @@ fun ReaderScreen(
                         if (showVerseMenu) {
                             VerseActionMenu(
                                 verse = verse,
-                                repository = repository,
                                 studyRepository = studyRepository,
                                 prefs = prefs,
                                 onDismiss = { showVerseMenu = false },
                                 onTag = { verseToTag = verse; showVerseMenu = false },
                                 onStudy = { verseToStudy = verse; showVerseMenu = false },
                                 onInspectWords = { wordListVerse = verse; showVerseMenu = false },
+                                onExploreCrossReferences = { crossReferenceVerse = verse; showVerseMenu = false },
                                 onStartSelection = {
                                     selectionMode = true
                                     selectedVerseIds = setOf(verse.id)
@@ -780,6 +785,18 @@ fun ReaderScreen(
             }
         )
     }
+    crossReferenceVerse?.let { verse ->
+        CrossReferenceSheet(
+            verse = verse,
+            repository = repository,
+            onDismiss = { crossReferenceVerse = null },
+            onOpenReference = { reference ->
+                goToChapter(reference.targetBookIndex, reference.targetChapter)
+                scrollToVerse = reference.targetVerse
+                crossReferenceVerse = null
+            }
+        )
+    }
 
     if (showMultiThemePicker) {
         ThemePickerDialog(
@@ -836,13 +853,13 @@ fun ReaderScreen(
 @Composable
 private fun VerseActionMenu(
     verse: Verse,
-    repository: BibleRepository,
     studyRepository: StudyRepository,
     prefs: Prefs,
     onDismiss: () -> Unit,
     onTag: () -> Unit,
     onStudy: () -> Unit,
     onInspectWords: () -> Unit,
+    onExploreCrossReferences: () -> Unit,
     onStartSelection: () -> Unit
 ) {
     val context = LocalContext.current
@@ -907,6 +924,9 @@ private fun VerseActionMenu(
                 }
                 TextButton(onClick = { onInspectWords() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Inspect words in this verse")
+                }
+                TextButton(onClick = { onExploreCrossReferences() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Explore cross-references")
                 }
                 TextButton(onClick = { onTag() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1118,6 +1138,194 @@ private fun WordInspectorSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CrossReferenceSheet(
+    verse: Verse,
+    repository: BibleRepository,
+    onDismiss: () -> Unit,
+    onOpenReference: (CrossReferenceView) -> Unit
+) {
+    val references by repository.crossReferencesForPassage(verse.passageKey)
+        .collectAsState(initial = emptyList())
+    val groups = remember(references) {
+        references.groupBy { it.sourceNodeKey }.toList()
+    }
+    val packStatus by CrossReferenceLoadState.status.collectAsState()
+    val uriHandler = LocalUriHandler.current
+    val sourceRecord = references.firstOrNull()
+    var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
+        mutableStateOf(false)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text("Cross-references", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "${verse.book} ${verse.chapter}:${verse.verse}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+            )
+            Text(
+                "These are source-authored, TSK-derived associations. They are not AI-generated interpretations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            if (references.isEmpty()) {
+                val message = when (packStatus.phase) {
+                    CrossReferencePackPhase.INSTALLED ->
+                        "The installed dataset has no source records for this passage."
+                    CrossReferencePackPhase.DOWNLOADING,
+                    CrossReferencePackPhase.VERIFYING,
+                    CrossReferencePackPhase.INSTALLING ->
+                        "The cross-reference resource is being installed. You can keep reading while it finishes."
+                    else ->
+                        "The optional KJV cross-reference pack is not installed. Install it from Explore to browse these relationships offline."
+                }
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            } else {
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                ) {
+                    items(groups, key = { it.first }) { (_, group) ->
+                        val groupRecord = group.first()
+                        val groupLine = groupRecord.sourceKey
+                            .substringAfter("tsv-line:", "")
+                            .toIntOrNull()
+                        val groupSourceUrl = if (groupLine != null) {
+                            "${groupRecord.sourceRecordLocator}#L$groupLine"
+                        } else {
+                            groupRecord.sourceRecordLocator
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                groupRecord.anchorPhrase,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                "Source phrase label",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { uriHandler.openUri(groupSourceUrl) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (groupLine != null) "Source record · line $groupLine"
+                                    else "Open source record"
+                                )
+                            }
+                            group.forEach { reference ->
+                                TextButton(
+                                    onClick = { onOpenReference(reference) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        reference.targetReference,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+
+            Text(
+                "Phrase labels are not guaranteed to be exact text spans in this KJV edition. Reference ranges retain their full label and open at the first verse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            sourceRecord?.let { record ->
+                Text(
+                    "${record.sourceName} · ${record.licenseId ?: "Licence not stated"} · release ${record.sourceRevision?.take(8) ?: "unknown"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                record.sourceUrl?.let { sourceUrl ->
+                    TextButton(
+                        onClick = { uriHandler.openUri(sourceUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open source repository")
+                    }
+                }
+                record.licenseUrl?.let { licenseUrl ->
+                    TextButton(
+                        onClick = { uriHandler.openUri(licenseUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("View CC BY 4.0 licence")
+                    }
+                }
+                TextButton(
+                    onClick = { showProvenanceDetails = !showProvenanceDetails },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (showProvenanceDetails) "Hide provenance details" else "Show provenance details")
+                }
+                if (showProvenanceDetails) {
+                    val relationshipLabel = record.relationshipType
+                        .replace('_', ' ')
+                        .replaceFirstChar { it.uppercase() }
+                    val directionLabel = record.directionality.replaceFirstChar { it.uppercase() }
+                    Text(
+                        "Relationship: $directionLabel $relationshipLabel",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Provenance class: ${record.provenanceClass.replace('_', ' ')}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    record.attribution?.let { attribution ->
+                        Text(
+                            "Attribution: $attribution",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    record.derivationMethod?.let { method ->
+                        Text(
+                            "Derivation: $method",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    record.limitations?.let { limitations ->
+                        Text(
+                            "Limitations:\n$limitations",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                 }
             }

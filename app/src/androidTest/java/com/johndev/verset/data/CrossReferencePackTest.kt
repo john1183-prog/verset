@@ -1,0 +1,114 @@
+package com.johndev.verset.data
+
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import com.johndev.verset.VersetApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class CrossReferencePackTest {
+    @Test
+    fun pinnedPackInstallsWithCompleteProvenanceAndResolvableTargets() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val testContext = instrumentation.context
+        val app = instrumentation.targetContext.applicationContext as VersetApp
+        val context = instrumentation.targetContext.applicationContext
+
+        withTimeout(180_000) {
+            BibleLoadState.isLoading.first { isLoading -> !isLoading }
+        }
+        assertEquals(null, BibleLoadState.errorMessage.value)
+
+        val payloadFile = File(context.cacheDir, "crossreferences-instrumentation-fixture.tsv")
+        testContext.assets.open("kjv_crossreferences.tsv").use { input ->
+            payloadFile.outputStream().buffered().use { output ->
+                input.copyTo(output)
+            }
+        }
+
+        try {
+            val startedAt = SystemClock.elapsedRealtime()
+            withTimeout(600_000) {
+                CrossReferenceLoader.installFromFile(context, app.db, payloadFile)
+            }
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+
+            val resourceId = "org.verseweb.crossreferences.kjv"
+            val releaseId = "$resourceId@1235f5c2"
+            val release = app.db.resourceDao().activeRelease(resourceId)
+            assertNotNull("The cross-reference release should be active after installation", release)
+            assertEquals(releaseId, requireNotNull(release).releaseId)
+            assertTrue(requireNotNull(release).isVerified)
+            assertTrue(requireNotNull(release).isActive)
+            assertEquals(
+                "a967a8de779d80ce40dcc78d99119711c0eed994affce27fda58a189b8e28b16",
+                requireNotNull(release).payloadSha256
+            )
+
+            val graphDao = app.db.resourceGraphDao()
+            assertEquals(139_241, graphDao.nodeCountForRelease(releaseId))
+            assertEquals(305_891, graphDao.edgeCountForRelease(releaseId))
+            assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
+            assertEquals(1, app.db.provenanceDao().recordCountForRelease(releaseId))
+
+            val genesis11 = app.db.verseDao().byReference(
+                bookIndex = 0,
+                chapter = 1,
+                verse = 1
+            )
+            assertNotNull("Genesis 1:1 should exist before importing its references", genesis11)
+            val references = graphDao.crossReferencesForPassage(
+                requireNotNull(genesis11).passageKey
+            ).first()
+
+            val beginningReference = references.firstOrNull {
+                it.anchorPhrase == "beginning" &&
+                    it.targetReference == "Prov 8:22-24"
+            }
+            assertNotNull("Genesis 1:1 should expose its TSK-derived beginning reference", beginningReference)
+            val target = requireNotNull(beginningReference)
+            assertEquals(19, target.targetBookIndex)
+            assertEquals(8, target.targetChapter)
+            assertEquals(22, target.targetVerse)
+            assertEquals("CrossReferences.org Bible Cross-References", target.sourceName)
+            assertEquals("CC-BY-4.0", target.licenseId)
+            assertEquals("https://creativecommons.org/licenses/by/4.0/", target.licenseUrl)
+            assertTrue(target.attribution?.contains("CrossReferences.org") == true)
+            assertEquals("source_authored_cross_reference", target.provenanceClass)
+            assertTrue(target.derivationMethod?.contains("phrase") == true)
+            assertTrue(target.limitations?.contains("phrase") == true)
+            assertEquals("1235f5c20924b122b67569a0bc767dba301d4e8c", target.sourceRevision)
+            assertEquals("tsv-line:2", target.sourceKey)
+            assertTrue(target.sourceRecordLocator.contains("/blob/1235f5c20924b122b67569a0bc767dba301d4e8c/"))
+
+            app.db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
+                assertTrue("The installed graph must have no foreign-key violations", !cursor.moveToFirst())
+            }
+
+            val pageCount = app.db.openHelper.writableDatabase.query("PRAGMA page_count").use {
+                it.moveToFirst()
+                it.getLong(0)
+            }
+            val pageSize = app.db.openHelper.writableDatabase.query("PRAGMA page_size").use {
+                it.moveToFirst()
+                it.getLong(0)
+            }
+            Log.i(
+                "CrossReferencePackTest",
+                "Import took ${elapsedMs}ms; graph nodes=139241; edges=305891; " +
+                    "database pages=${pageCount}; pageSize=${pageSize}; " +
+                    "databaseBytes=${pageCount * pageSize}"
+            )
+            assertEquals(CrossReferencePackPhase.INSTALLED, CrossReferenceLoadState.status.value.phase)
+        } finally {
+            payloadFile.delete()
+        }
+    }
+}

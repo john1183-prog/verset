@@ -5,6 +5,7 @@ import android.util.Log
 import com.johndev.verset.data.AppDatabase
 import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.BibleLoader
+import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.LegacyDatabaseCleanup
 import com.johndev.verset.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,15 @@ class VersetApp : Application() {
         applicationScope.launch {
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db)
+                try {
+                    CrossReferenceLoader.refresh(this@VersetApp, db)
+                } catch (resourceError: Exception) {
+                    Log.w(
+                        "VersetApp",
+                        "Could not refresh optional cross-reference resource status",
+                        resourceError
+                    )
+                }
             } catch (error: Exception) {
                 BibleLoadState.setError(error.message ?: "Unknown resource installation error")
                 Log.e("VersetApp", "Bible resource initialization failed", error)

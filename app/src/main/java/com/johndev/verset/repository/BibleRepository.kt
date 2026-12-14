@@ -21,6 +21,10 @@ class BibleRepository(private val db: AppDatabase) {
     fun chapterFlow(bookIndex: Int, chapter: Int): Flow<List<Verse>> =
         db.verseDao().versesInChapter(bookIndex, chapter)
 
+    /** Streams source-authored cross-reference edges for a stable passage identity. */
+    fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>> =
+        db.resourceGraphDao().crossReferencesForPassage(passageKey)
+
     /** Streams one verified book in canonical chapter/verse order for continuous reading. */
     fun bookFlow(bookIndex: Int): Flow<List<Verse>> =
         db.verseDao().versesInBook(bookIndex)
