@@ -237,7 +237,7 @@ fun ReaderScreen(
                     com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
                     activeSessionId
                 ).first()
-                if (saved?.readingMode == "chapter") {
+                if (saved != null && saved.readingMode in setOf("chapter", "continuous")) {
                     val savedReference = parseReference(saved.referenceSnapshot, books)
                     if (
                         savedReference != null &&
@@ -245,6 +245,8 @@ fun ReaderScreen(
                         savedReference.chapter == targetChapter &&
                         savedReference.verse == jumpVerse
                     ) {
+                        continuousReading = saved.readingMode == "continuous"
+                        prefs.continuousReading = continuousReading
                         pendingReadingOffset = saved.scrollOffset
                     }
                 }
@@ -306,7 +308,8 @@ fun ReaderScreen(
         chapter,
         activeSessionId,
         sessionsLoaded,
-        restoredReadingScopeKey
+        restoredReadingScopeKey,
+        continuousReading
     ) {
         if (!sessionsLoaded || verses.isEmpty() || restoredReadingScopeKey != readingScopeKey) {
             return@LaunchedEffect
@@ -372,7 +375,7 @@ fun ReaderScreen(
         if (continuousReading) {
             (books.find { it.bookIndex > bookIndex } ?: books.firstOrNull())?.let {
                 goToChapter(it.bookIndex, 1)
-                listState.scrollToItem(0)
+                scrollToVerse = 1
             }
         } else if (chapter < book.chapterCount) {
             goToChapter(bookIndex, chapter + 1)
@@ -387,6 +390,7 @@ fun ReaderScreen(
         if (continuousReading) {
             (books.find { it.bookIndex < bookIndex } ?: books.lastOrNull())?.let {
                 goToChapter(it.bookIndex, it.chapterCount)
+                scrollToVerse = 1
             }
         } else if (chapter > 1) {
             goToChapter(bookIndex, chapter - 1)
