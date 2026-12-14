@@ -335,6 +335,7 @@ fun ScriptureSearchScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
+    var searchGeneration by remember { mutableStateOf(0) }
     val books by repository.booksFlow().collectAsState(initial = emptyList())
     val referenceMatch = remember(query, books) { parseReference(query, books) }
     val canOpenReference = referenceMatch != null && (
@@ -344,11 +345,14 @@ fun ScriptureSearchScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(query) {
+        val generation = searchGeneration + 1
+        searchGeneration = generation
         val normalized = query.trim()
         if (normalized.length < 2) {
             results = emptyList()
             totalCount = 0
             loading = false
+            loadingMore = false
             error = null
             loadMoreError = null
             return@LaunchedEffect
@@ -363,16 +367,19 @@ fun ScriptureSearchScreen(
         delay(250)
         try {
             val result = repository.searchVerses(normalized, limit = 100, offset = 0)
+            if (generation != searchGeneration) return@LaunchedEffect
             results = result.verses
             totalCount = result.totalCount
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            results = emptyList()
-            totalCount = 0
-            error = failure.message ?: "Search failed."
+            if (generation == searchGeneration) {
+                results = emptyList()
+                totalCount = 0
+                error = failure.message ?: "Search failed."
+            }
         } finally {
-            loading = false
+            if (generation == searchGeneration) loading = false
         }
     }
 
@@ -445,14 +452,19 @@ fun ScriptureSearchScreen(
                                         scope.launch {
                                             loadingMore = true
                                             loadMoreError = null
+                                            val requestedQuery = query.trim()
+                                            val requestedGeneration = searchGeneration
+                                            val requestedOffset = results.size
                                             try {
-                                                val requestedQuery = query.trim()
                                                 val page = repository.searchVerses(
                                                     requestedQuery,
                                                     limit = 100,
-                                                    offset = results.size
+                                                    offset = requestedOffset
                                                 )
-                                                if (query.trim() != requestedQuery) return@launch
+                                                if (
+                                                    requestedGeneration != searchGeneration ||
+                                                    query.trim() != requestedQuery
+                                                ) return@launch
                                                 if (page.verses.isEmpty()) {
                                                     totalCount = results.size
                                                     loadMoreError = "No additional results are available."
@@ -463,9 +475,16 @@ fun ScriptureSearchScreen(
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                                 throw cancelled
                                             } catch (failure: Exception) {
-                                                loadMoreError = failure.message ?: "Could not load more results."
+                                                if (
+                                                    requestedGeneration == searchGeneration &&
+                                                    query.trim() == requestedQuery
+                                                ) {
+                                                    loadMoreError = failure.message ?: "Could not load more results."
+                                                }
                                             } finally {
-                                                loadingMore = false
+                                                if (requestedGeneration == searchGeneration) {
+                                                    loadingMore = false
+                                                }
                                             }
                                         }
                                     },
