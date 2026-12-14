@@ -108,11 +108,10 @@ fun ExploreScreen(
         }
     }
     val pickedTagName = picked?.let { entry -> tags.firstOrNull { it.id == entry.tagId }?.name }
+    // Navigation must resolve from the stable descriptive snapshot, never
+    // reconstruct a book index from the retired numeric verse-ID convention.
     val pickedBookIndex = picked?.let { entry ->
-        val candidate = books.firstOrNull {
-            it.name.equals(entry.book, ignoreCase = true)
-        }?.bookIndex ?: (entry.verseId / 1_000_000L).toInt()
-        candidate.takeIf { index -> books.any { it.bookIndex == index } }
+        books.firstOrNull { it.name.equals(entry.book, ignoreCase = true) }?.bookIndex
     }
     val oldTestamentBooks = remember(books) { books.filter { it.testament == "OT" } }
     val newTestamentBooks = remember(books) { books.filter { it.testament == "NT" } }
