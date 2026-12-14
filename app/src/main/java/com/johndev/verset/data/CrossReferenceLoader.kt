@@ -143,7 +143,12 @@ object CrossReferenceLoader {
             active.payloadSha256 == expectedSha256
         ) {
             val graph = db.resourceGraphDao()
-            val valid = graph.nodeCountForRelease(releaseId) == expectedNodes &&
+            val storedGraphDigest = active.contentSha256
+            val actualGraphDigest = graphContentSha256ForRelease(db, releaseId)
+            val valid = storedGraphDigest != null &&
+                storedGraphDigest.matches(Regex("^[0-9a-f]{64}$")) &&
+                storedGraphDigest == actualGraphDigest &&
+                graph.nodeCountForRelease(releaseId) == expectedNodes &&
                 graph.edgeCountForRelease(releaseId) == expectedEdges &&
                 graph.invalidEdgeCountForRelease(releaseId) == 0 &&
                 db.provenanceDao().recordCountForRelease(releaseId) == 1
@@ -180,6 +185,8 @@ object CrossReferenceLoader {
                 active != null && active.releaseId == releaseId &&
                 active.isVerified &&
                 active.payloadSha256 == expectedSha256 &&
+                active.contentSha256 != null &&
+                active.contentSha256 == graphContentSha256ForRelease(db, releaseId) &&
                 db.resourceGraphDao().nodeCountForRelease(releaseId) == expectedNodes &&
                 db.resourceGraphDao().edgeCountForRelease(releaseId) == expectedEdges &&
                 db.resourceGraphDao().invalidEdgeCountForRelease(releaseId) == 0 &&
@@ -532,10 +539,16 @@ object CrossReferenceLoader {
                 }
             }
 
+            val persistedGraphDigest = graphContentSha256ForRelease(db, releaseId)
+                ?: error("The installed cross-reference graph could not be fingerprinted.")
             db.withTransaction {
                 db.resourceDao().deactivateReleases(resourceId)
                 db.resourceDao().updateRelease(
-                    stagingRelease.copy(isVerified = true, isActive = true)
+                    stagingRelease.copy(
+                        contentSha256 = persistedGraphDigest,
+                        isVerified = true,
+                        isActive = true
+                    )
                 )
             }
             CrossReferenceLoadState.installed(expectedRows)
@@ -554,6 +567,65 @@ object CrossReferenceLoader {
             Log.e(TAG, "Cross-reference resource installation failed", error)
             throw error
         }
+    }
+
+    /**
+     * Fingerprints the persisted graph, not merely the downloaded file. Row counts
+     * and foreign keys cannot detect valid-looking edits to labels or edge targets.
+     * Stable ordering and length-prefixed nullable fields make the digest unambiguous.
+     */
+    private fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(value: String?) {
+            val bytes = value?.toByteArray(Charsets.UTF_8)
+            val length = bytes?.size ?: -1
+            digest.update(
+                byteArrayOf(
+                    (length ushr 24).toByte(),
+                    (length ushr 16).toByte(),
+                    (length ushr 8).toByte(),
+                    length.toByte()
+                )
+            )
+            if (bytes != null) digest.update(bytes)
+        }
+
+        val nodeCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
+                   CAST(passageAnchorId AS TEXT)
+            FROM resource_nodes
+            WHERE resourceReleaseId = ?
+            ORDER BY nodeKey
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        nodeCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("NODE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
+
+        val edgeCursor = db.openHelper.readableDatabase.query(
+            """
+            SELECT relationshipId, sourceNodeKey, targetNodeKey,
+                   relationshipType, directionality, provenanceRecordId
+            FROM relationship_edges
+            WHERE sourceNodeKey IN (
+                SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+            )
+            ORDER BY relationshipId
+            """.trimIndent(),
+            arrayOf(releaseId)
+        )
+        edgeCursor.use { cursor ->
+            while (cursor.moveToNext()) {
+                add("EDGE")
+                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            }
+        }
+        return digest.digest().toHex()
     }
 
     private suspend fun downloadPayload(context: Context, source: JSONObject): File {
