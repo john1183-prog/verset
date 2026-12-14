@@ -8,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * @param jumpTarget when non-null, the reader jumps to this (bookIndex, chapter)
@@ -80,6 +83,8 @@ fun ReaderScreen(
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var verseToTag by remember { mutableStateOf<Verse?>(null) }
     var verseToStudy by remember { mutableStateOf<Verse?>(null) }
+    var wordListVerse by remember { mutableStateOf<Verse?>(null) }
+    var wordInspector by remember { mutableStateOf<Pair<Verse, String>?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchThisBookOnly by rememberSaveable { mutableStateOf(false) }
@@ -671,10 +676,15 @@ fun ReaderScreen(
                                     }
                                 }
                             }
-                            Text(
-                                annotatedVerseText,
+                            ClickableText(
+                                text = annotatedVerseText,
                                 style = com.johndev.verset.ui.theme.readerTextStyle(prefs.fontScale),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                onClick = { offset ->
+                                    wordAtOffset(verse.text, offset)?.let { word ->
+                                        wordInspector = verse to word
+                                    }
+                                }
                             )
                             if (isTagged && !selectionMode) {
                                 Icon(
@@ -694,6 +704,7 @@ fun ReaderScreen(
                                 onDismiss = { showVerseMenu = false },
                                 onTag = { verseToTag = verse; showVerseMenu = false },
                                 onStudy = { verseToStudy = verse; showVerseMenu = false },
+                                onInspectWords = { wordListVerse = verse; showVerseMenu = false },
                                 onStartSelection = {
                                     selectionMode = true
                                     selectedVerseIds = setOf(verse.id)
@@ -744,6 +755,29 @@ fun ReaderScreen(
             verse = verse,
             repository = studyRepository,
             onDismiss = { verseToStudy = null }
+        )
+    }
+    wordListVerse?.let { verse ->
+        WordListSheet(
+            verse = verse,
+            onDismiss = { wordListVerse = null },
+            onSelectWord = { word ->
+                wordListVerse = null
+                wordInspector = verse to word
+            }
+        )
+    }
+    wordInspector?.let { (verse, word) ->
+        WordInspectorSheet(
+            verse = verse,
+            word = word,
+            repository = repository,
+            onDismiss = { wordInspector = null },
+            onOpenOccurrence = { occurrence ->
+                goToChapter(occurrence.bookIndex, occurrence.chapter)
+                scrollToVerse = occurrence.verse
+                wordInspector = null
+            }
         )
     }
 
@@ -808,6 +842,7 @@ private fun VerseActionMenu(
     onDismiss: () -> Unit,
     onTag: () -> Unit,
     onStudy: () -> Unit,
+    onInspectWords: () -> Unit,
     onStartSelection: () -> Unit
 ) {
     val context = LocalContext.current
@@ -869,6 +904,9 @@ private fun VerseActionMenu(
                     Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Save to Library / Study…")
+                }
+                TextButton(onClick = { onInspectWords() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Inspect words in this verse")
                 }
                 TextButton(onClick = { onTag() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -949,6 +987,141 @@ private fun BookChapterPicker(
                 onNavigate = { bIdx, ch, _ -> onSelect(bIdx, ch); onDismiss() },
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+/** Returns the letter/number token under a ClickableText character offset. */
+private fun wordAtOffset(text: String, offset: Int): String? {
+    if (offset < 0 || offset >= text.length) return null
+    return Regex("[\\p{L}\\p{N}]+")
+        .findAll(text)
+        .firstOrNull { offset in it.range }
+        ?.value
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WordListSheet(
+    verse: Verse,
+    onDismiss: () -> Unit,
+    onSelectWord: (String) -> Unit
+) {
+    val words = remember(verse.text) {
+        Regex("[\\p{L}\\p{N}]+")
+            .findAll(verse.text)
+            .map { it.value }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .toList()
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("Words in ${verse.book} ${verse.chapter}:${verse.verse}", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Choose a word to inspect its use in Scripture.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            )
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                items(words) { word ->
+                    TextButton(
+                        onClick = { onSelectWord(word) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(word, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WordInspectorSheet(
+    verse: Verse,
+    word: String,
+    repository: BibleRepository,
+    onDismiss: () -> Unit,
+    onOpenOccurrence: (Verse) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var results by remember { mutableStateOf<List<Verse>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text(word, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "${verse.book} ${verse.chapter}:${verse.verse}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            Text(
+                verse.text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+            )
+            Text(
+                "This is the word as printed in the selected Bible text. No verified lexical resource is installed, so VerseWeb cannot yet provide an original-language lemma, Strong's number, or lexical definition.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                enabled = !isSearching,
+                onClick = {
+                    scope.launch {
+                        isSearching = true
+                        searchError = null
+                        try {
+                            val result = repository.searchVerses(word, limit = 100)
+                            results = result.verses
+                            hasSearched = true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            searchError = failure.message ?: "Could not search this word."
+                        } finally {
+                            isSearching = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+            ) {
+                Text(if (isSearching) "Searching…" else "Find occurrences in Scripture")
+            }
+            searchError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (hasSearched) {
+                Text(
+                    "${results.size} matching passages shown (up to 100).",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                )
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(results) { result ->
+                        TextButton(
+                            onClick = { onOpenOccurrence(result) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("${result.book} ${result.chapter}:${result.verse}")
+                                Text(
+                                    result.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
