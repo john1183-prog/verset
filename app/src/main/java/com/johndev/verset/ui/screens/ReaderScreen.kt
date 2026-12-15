@@ -1093,8 +1093,8 @@ private fun WordInspectorSheet(
     val surfaceWordTarget = remember(verse.passageKey, word) {
         StudyTargetInput.fromSurfaceWord(verse, word)
     }
-    val savedWordBookmarks by studyRepository.bookmarksFlow().collectAsState(initial = emptyList())
-    val isWordSaved = savedWordBookmarks.any { it.targetKey == surfaceWordTarget.targetKey }
+    val isWordSaved by studyRepository.bookmarkExistsFlow(surfaceWordTarget.targetKey)
+        .collectAsState(initial = false)
 
     fun loadOccurrences(loadMore: Boolean) {
         if (isSearching) return
