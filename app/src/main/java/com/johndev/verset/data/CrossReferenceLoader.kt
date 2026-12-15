@@ -136,6 +136,7 @@ object CrossReferenceLoader {
     )
 
     suspend fun refresh(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
+        installMutex.withLock {
         val manifest = readManifest(context)
         val resourceId = manifest.getString("resourceId")
         val releaseId = manifest.getString("releaseId")
@@ -144,6 +145,13 @@ object CrossReferenceLoader {
         val coverage = manifest.getJSONObject("coverage")
         val expectedNodes = manifest.getJSONObject("transformation").getInt("totalNodes")
         val expectedEdges = manifest.getJSONObject("transformation").getInt("totalEdges")
+
+        // A process may die after staging a release and committing some batches.
+        // Serialize recovery with install/remove, then discard only unverified
+        // releases. Previously verified releases remain available for rollback.
+        db.withTransaction {
+            db.resourceDao().deleteUnverifiedReleases(resourceId)
+        }
         val active = db.resourceDao().activeRelease(resourceId)
 
         if (
@@ -175,6 +183,7 @@ object CrossReferenceLoader {
                 null
             }
             CrossReferenceLoadState.available(message)
+        }
         }
     }
 
