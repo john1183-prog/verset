@@ -845,8 +845,8 @@ class StudyRepositoryTest {
         assertEquals("surface_word", lowerCase.targetType)
         assertEquals("surface-word:kjv-native:John:3:16:loved", lowerCase.targetKey)
         assertEquals(lowerCase.targetKey, upperCase.targetKey)
-        assertEquals("loved · John 3:16", lowerCase.referenceSnapshot)
-        assertEquals("loved", lowerCase.textSnapshot)
+        assertEquals("John 3:16", lowerCase.referenceSnapshot)
+        assertEquals("Surface word: loved", lowerCase.textSnapshot)
         assertTrue(
             "A word not present in the passage must not become a study target",
             runCatching { StudyTargetInput.fromSurfaceWord(verse, "mercy") }.isFailure
@@ -865,7 +865,7 @@ class StudyRepositoryTest {
             assertEquals(1, saved.size)
             assertEquals(lowerCase.targetKey, saved.single().targetKey)
             assertEquals("surface_word", saved.single().targetType)
-            assertEquals("loved · John 3:16", saved.single().referenceSnapshot)
+            assertEquals("John 3:16", saved.single().referenceSnapshot)
         } finally {
             database.close()
         }

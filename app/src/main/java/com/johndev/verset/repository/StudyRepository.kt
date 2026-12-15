@@ -65,8 +65,8 @@ data class StudyTargetInput(
             return passage.copy(
                 targetKey = "surface-word:${verse.passageKey}:$normalizedWord",
                 targetType = "surface_word",
-                referenceSnapshot = "$word · ${passage.referenceSnapshot}",
-                textSnapshot = word
+                referenceSnapshot = passage.referenceSnapshot,
+                textSnapshot = "Surface word: $word"
             )
         }
     }

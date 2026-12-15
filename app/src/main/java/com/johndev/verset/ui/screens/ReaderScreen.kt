@@ -1076,11 +1076,12 @@ private fun WordInspectorSheet(
     var hasSearched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var isSavingWord by remember(verse.passageKey, word) { mutableStateOf(false) }
-    var isWordSaved by remember(verse.passageKey, word) { mutableStateOf(false) }
     var saveWordError by remember(verse.passageKey, word) { mutableStateOf<String?>(null) }
     val surfaceWordTarget = remember(verse.passageKey, word) {
         StudyTargetInput.fromSurfaceWord(verse, word)
     }
+    val savedWordBookmarks by studyRepository.bookmarksFlow().collectAsState(initial = emptyList())
+    val isWordSaved = savedWordBookmarks.any { it.targetKey == surfaceWordTarget.targetKey }
 
     fun loadOccurrences(loadMore: Boolean) {
         if (isSearching) return
@@ -1129,7 +1130,6 @@ private fun WordInspectorSheet(
                         saveWordError = null
                         try {
                             studyRepository.addBookmark(surfaceWordTarget)
-                            isWordSaved = true
                         } catch (failure: Exception) {
                             saveWordError = failure.message ?: "Could not save this word."
                         } finally {
