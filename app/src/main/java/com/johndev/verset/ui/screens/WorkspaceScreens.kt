@@ -808,6 +808,7 @@ fun LibraryScreen(
     repository: StudyRepository,
     bibleRepository: BibleRepository,
     onOpenReference: (String) -> Unit,
+    onOpenBookmark: (reference: String, surfaceWord: String?) -> Unit,
     onOpenChapter: (bookIndex: Int, chapter: Int) -> Unit
 ) {
     val bookmarks by repository.bookmarksFlow().collectAsState(initial = emptyList())
@@ -839,7 +840,13 @@ fun LibraryScreen(
                     androidx.compose.material3.ListItem(
                         headlineContent = { Text(item.referenceSnapshot) },
                         supportingContent = { item.textSnapshot?.let { Text(it, maxLines = 2) } },
-                        modifier = Modifier.clickable { onOpenReference(item.referenceSnapshot) },
+                        modifier = Modifier.clickable {
+                            val surfaceWord = item.textSnapshot
+                                ?.takeIf { it.startsWith("Surface word: ") }
+                                ?.removePrefix("Surface word: ")
+                                ?.takeIf { it.isNotBlank() }
+                            onOpenBookmark(item.referenceSnapshot, surfaceWord)
+                        },
                         trailingContent = {
                             IconButton(onClick = { scope.launch { repository.removeBookmark(item.targetKey) } }) {
                                 Icon(Icons.Filled.BookmarkRemove, contentDescription = "Remove bookmark")
