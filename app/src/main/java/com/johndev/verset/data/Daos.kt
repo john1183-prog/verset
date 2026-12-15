@@ -740,6 +740,16 @@ interface BookmarkDao {
     """)
     fun allFlow(): Flow<List<BookmarkView>>
 
+    /** Observe one target without materializing the entire bookmark library. */
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM bookmarks b
+            INNER JOIN study_targets st ON st.id = b.targetId
+            WHERE st.targetKey = :targetKey
+        )
+    """)
+    fun existsForTargetKeyFlow(targetKey: String): Flow<Boolean>
+
     @Query("SELECT * FROM bookmarks WHERE targetId = :targetId LIMIT 1")
     suspend fun byTarget(targetId: Long): BookmarkEntity?
 
