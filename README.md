@@ -14,7 +14,7 @@ The active database redesign is being developed on the isolated branch `redesign
 - Review reading history.
 - Share verses as image cards and export saved material as PDFs.
 - Use the home-screen verse widget.
-- Inspect surface words and search their Scripture occurrences; no Hebrew/Greek lexicon or Strong's resource is claimed as installed.
+- Inspect printed surface words and search their Scripture occurrences; save a passage-scoped surface-word bookmark to the Library. No Hebrew/Greek lemma, morphology, Strong's number or lexical definition is claimed without an approved lexical resource.
 - Explore source-backed KJV cross-references after explicitly installing the optional resource pack.
 - Adjust reading typography and light/dark/system theme.
 
