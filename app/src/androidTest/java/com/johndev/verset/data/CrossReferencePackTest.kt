@@ -100,6 +100,71 @@ class CrossReferencePackTest {
                     "databaseBytes=${pageCount * pageSize}. Emulator-only measurement."
             )
 
+            // Capture SQLite's actual plan and per-object storage before considering
+            // production schema or pagination changes. dbstat is optional on Android builds.
+            val exploreSql = """
+                SELECT
+                    edge.relationshipId AS relationshipId,
+                    sourceAnchor.bookOrder AS sourceBookIndex,
+                    CAST(sourceAnchor.chapterLabel AS INTEGER) AS sourceChapter,
+                    CAST(sourceAnchor.startVerseLabel AS INTEGER) AS sourceVerse,
+                    source.displayLabel AS sourcePhrase,
+                    source.sourceKey AS sourceRecordKey,
+                    targetAnchor.bookOrder AS targetBookIndex,
+                    CAST(targetAnchor.chapterLabel AS INTEGER) AS targetChapter,
+                    CAST(targetAnchor.startVerseLabel AS INTEGER) AS targetVerse,
+                    target.displayLabel AS targetReference,
+                    edge.relationshipType AS relationshipType,
+                    provenanceSource.name AS sourceName,
+                    provenanceSource.sourceUrl AS sourceUrl,
+                    provenanceSource.licenseId AS licenseId,
+                    provenanceSource.attribution AS attribution,
+                    resourceRelease.sourceRevision AS sourceRevision,
+                    provenance.provenanceClass AS provenanceClass,
+                    provenance.derivationMethod AS derivationMethod,
+                    provenance.limitations AS limitations,
+                    provenance.sourceRecordLocator AS sourceRecordLocator
+                FROM relationship_edges edge
+                INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+                INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+                INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+                INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+                INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+                INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+                INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+                WHERE source.nodeType = 'phrase_anchor'
+                  AND edge.relationshipType = 'cross_reference'
+                  AND resourceRelease.isActive = 1
+                  AND resourceRelease.isVerified = 1
+                ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
+                         CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey
+                LIMIT 51 OFFSET 0
+            """.trimIndent()
+            app.db.openHelper.readableDatabase.rawQuery(
+                "EXPLAIN QUERY PLAN $exploreSql",
+                emptyArray()
+            ).use { cursor ->
+                val steps = buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(3))
+                }
+                Log.i("CrossReferencePackTest", "Explore query plan: ${steps.joinToString(" | ")}")
+            }
+            try {
+                app.db.openHelper.readableDatabase.rawQuery(
+                    "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 20",
+                    emptyArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        Log.i(
+                            "CrossReferencePackTest",
+                            "Database storage object=${cursor.getString(0)}, bytes=${cursor.getLong(1)}."
+                        )
+                    }
+                }
+            } catch (unsupported: Exception) {
+                Log.i("CrossReferencePackTest", "SQLite dbstat unavailable: ${unsupported.message}")
+            }
+
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
