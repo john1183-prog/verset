@@ -3,6 +3,7 @@ package com.johndev.verset.data
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -51,10 +52,59 @@ class ResourceReleaseRecoveryTest {
                     isActive = true
                 )
             )
+            dao.insertSource(
+                ProvenanceSourceEntity(
+                    sourceId = "test.recovery.source",
+                    sourceKey = "test-recovery-source",
+                    name = "Recovery test source"
+                )
+            )
+            database.provenanceDao().insertRecord(
+                ProvenanceRecordEntity(
+                    provenanceRecordId = "test.recovery.provenance",
+                    sourceId = "test.recovery.source",
+                    resourceReleaseId = "test.release.incomplete",
+                    sourceRecordLocator = "test-row",
+                    provenanceClass = "test"
+                )
+            )
+            database.resourceGraphDao().insertNodes(
+                listOf(
+                    ResourceNodeEntity(
+                        nodeKey = "test.recovery.node.source",
+                        resourceReleaseId = "test.release.incomplete",
+                        nodeType = "phrase_anchor",
+                        sourceKey = "source",
+                        displayLabel = "source"
+                    ),
+                    ResourceNodeEntity(
+                        nodeKey = "test.recovery.node.target",
+                        resourceReleaseId = "test.release.incomplete",
+                        nodeType = "passage_reference",
+                        sourceKey = "target",
+                        displayLabel = "target"
+                    )
+                )
+            )
+            database.resourceGraphDao().insertEdges(
+                listOf(
+                    RelationshipEdgeEntity(
+                        relationshipId = "test.recovery.edge",
+                        sourceNodeKey = "test.recovery.node.source",
+                        targetNodeKey = "test.recovery.node.target",
+                        relationshipType = "cross_reference",
+                        directionality = "directed",
+                        provenanceRecordId = "test.recovery.provenance"
+                    )
+                )
+            )
 
             CrossReferenceLoader.refresh(context, database)
             assertNull(dao.releaseById("test.release.incomplete"))
             assertNotNull(dao.releaseById("test.release.verified"))
+            assertEquals(0, database.resourceGraphDao().nodeCountForRelease("test.release.incomplete"))
+            assertEquals(0, database.resourceGraphDao().edgeCountForRelease("test.release.incomplete"))
+            assertEquals(0, database.provenanceDao().recordCountForRelease("test.release.incomplete"))
         } finally {
             database.close()
         }
