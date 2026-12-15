@@ -150,14 +150,30 @@ class BibleRepository(private val db: AppDatabase) {
     private suspend fun closestIndexedWord(word: String): String? {
         if (word.length < 3 || db.surfaceTermDao().contains(BibleResourceIds.KJV_RESOURCE, word)) return null
         val maxDistance = if (word.length <= 4) 1 else 2
-        val candidates = db.surfaceTermDao().candidates(
-            resourceId = BibleResourceIds.KJV_RESOURCE,
-            initial = word.first().toString(),
-            wordLength = word.length,
-            minLength = (word.length - maxDistance).coerceAtLeast(2),
-            maxLength = word.length + maxDistance,
-            limit = 512
-        )
+        val candidateDao = db.surfaceTermDao()
+        val initial = word.first().toString()
+        val minLength = (word.length - maxDistance).coerceAtLeast(2)
+        val maxLength = word.length + maxDistance
+        // Keep a large same-initial group from consuming the entire candidate
+        // budget. First-letter substitutions are common, so reserve half the
+        // bounded pool for candidates beginning with another character.
+        val candidates = (
+            candidateDao.candidatesWithInitial(
+                resourceId = BibleResourceIds.KJV_RESOURCE,
+                initial = initial,
+                wordLength = word.length,
+                minLength = minLength,
+                maxLength = maxLength,
+                limit = 256
+            ) + candidateDao.candidatesWithOtherInitials(
+                resourceId = BibleResourceIds.KJV_RESOURCE,
+                initial = initial,
+                wordLength = word.length,
+                minLength = minLength,
+                maxLength = maxLength,
+                limit = 256
+            )
+        ).distinct()
 
         var best: String? = null
         var bestDistance = maxDistance + 1
