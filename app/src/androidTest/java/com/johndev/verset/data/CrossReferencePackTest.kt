@@ -1,9 +1,16 @@
 package com.johndev.verset.data
 
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.johndev.verset.VersetApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -12,6 +19,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 class CrossReferencePackTest {
     @Test
@@ -34,9 +42,26 @@ class CrossReferencePackTest {
         }
 
         try {
+            // Sample process memory during the import. These are emulator observations,
+            // not substitutes for measurements on a physical budget Android device.
+            val runtime = Runtime.getRuntime()
+            val peakJavaHeapBytes = AtomicLong(runtime.totalMemory() - runtime.freeMemory())
+            val peakPssKb = AtomicLong(Debug.getPss().toLong())
+            val memorySampler = CoroutineScope(Dispatchers.Default).launch {
+                while (isActive) {
+                    val javaHeapBytes = runtime.totalMemory() - runtime.freeMemory()
+                    peakJavaHeapBytes.updateAndGet { previous -> maxOf(previous, javaHeapBytes) }
+                    peakPssKb.updateAndGet { previous -> maxOf(previous, Debug.getPss().toLong()) }
+                    delay(50)
+                }
+            }
             val startedAt = SystemClock.elapsedRealtime()
-            withTimeout(600_000) {
-                CrossReferenceLoader.installFromFile(context, app.db, payloadFile)
+            try {
+                withTimeout(600_000) {
+                    CrossReferenceLoader.installFromFile(context, app.db, payloadFile)
+                }
+            } finally {
+                memorySampler.cancelAndJoin()
             }
             val elapsedMs = SystemClock.elapsedRealtime() - startedAt
 
@@ -67,6 +92,19 @@ class CrossReferencePackTest {
                 (firstExplorePage.take(50).map { it.relationshipId }.toSet()
                     intersect secondExplorePage.take(50).map { it.relationshipId }.toSet()).isEmpty()
             )
+
+            // Measure the current OFFSET query at increasing depths. Keep this diagnostic
+            // rather than enforcing emulator-specific latency thresholds in CI.
+            for (offset in listOf(0, 75_000, 150_000, 300_000)) {
+                val queryStartedAt = SystemClock.elapsedRealtime()
+                val page = graphDao.exploreCrossReferencePage(limit = 51, offset = offset)
+                val queryElapsedMs = SystemClock.elapsedRealtime() - queryStartedAt
+                Log.i(
+                    "CrossReferencePackTest",
+                    "Explore page offset=${offset}, rows=${page.size}, elapsed=${queryElapsedMs}ms."
+                )
+                assertEquals("Expected a complete look-ahead page at offset ${offset}", 51, page.size)
+            }
             val exploreSample = firstExplorePage.first()
             assertTrue(exploreSample.sourceBookIndex in 0..65)
             assertTrue(exploreSample.targetBookIndex in 0..65)
@@ -123,9 +161,10 @@ class CrossReferencePackTest {
             }
             Log.i(
                 "CrossReferencePackTest",
-                "Import took ${elapsedMs}ms; graph nodes=139241; edges=305891; " +
+                "Import took ${elapsedMs}ms; peak sampled Java heap=${peakJavaHeapBytes.get()} bytes; " +
+                    "peak sampled process PSS=${peakPssKb.get()} KiB; graph nodes=139241; edges=305891; " +
                     "database pages=${pageCount}; pageSize=${pageSize}; " +
-                    "databaseBytes=${pageCount * pageSize}"
+                    "databaseBytes=${pageCount * pageSize}. Emulator-only measurement."
             )
             assertEquals(CrossReferencePackPhase.INSTALLED, CrossReferenceLoadState.status.value.phase)
             assertTrue(
