@@ -75,6 +75,7 @@ fun VersetNavGraph(
     val books by repository.booksFlow().collectAsState(initial = emptyList())
     var pendingJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var pendingJumpVerse by remember { mutableStateOf<Int?>(null) }
+    var pendingJumpWord by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var resumePromptChecked by rememberSaveable { mutableStateOf(false) }
     var resumeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -90,9 +91,10 @@ fun VersetNavGraph(
         }
     }
 
-    fun openReader(bookIndex: Int, chapter: Int, verse: Int? = null) {
+    fun openReader(bookIndex: Int, chapter: Int, verse: Int? = null, surfaceWord: String? = null) {
         pendingJump = bookIndex to chapter
         pendingJumpVerse = verse
+        pendingJumpWord = surfaceWord
         navController.navigate("reader") {
             popUpTo("reader") { saveState = true }
             launchSingleTop = true
@@ -199,12 +201,14 @@ fun VersetNavGraph(
                     prefs = prefs,
                     jumpTarget = pendingJump,
                     jumpVerse = pendingJumpVerse,
+                    jumpWord = pendingJumpWord,
                     onOpenGlobalSearch = {
                         navController.navigate("search") { launchSingleTop = true }
                     },
                     onJumpConsumed = {
                         pendingJump = null
                         pendingJumpVerse = null
+                        pendingJumpWord = null
                     }
                 )
             }
@@ -215,6 +219,11 @@ fun VersetNavGraph(
                     onOpenReference = { reference ->
                         parseReference(reference, books)?.let { match ->
                             openReader(match.book.bookIndex, match.chapter, match.verse)
+                        }
+                    },
+                    onOpenBookmark = { reference, surfaceWord ->
+                        parseReference(reference, books)?.let { match ->
+                            openReader(match.book.bookIndex, match.chapter, match.verse, surfaceWord)
                         }
                     },
                     onOpenChapter = { bookIndex, chapter ->
