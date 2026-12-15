@@ -777,6 +777,7 @@ fun ReaderScreen(
             verse = verse,
             word = word,
             repository = repository,
+            studyRepository = studyRepository,
             onDismiss = { wordInspector = null },
             onOpenOccurrence = { occurrence ->
                 goToChapter(occurrence.bookIndex, occurrence.chapter)
@@ -1064,6 +1065,7 @@ private fun WordInspectorSheet(
     verse: Verse,
     word: String,
     repository: BibleRepository,
+    studyRepository: StudyRepository,
     onDismiss: () -> Unit,
     onOpenOccurrence: (Verse) -> Unit
 ) {
@@ -1073,6 +1075,12 @@ private fun WordInspectorSheet(
     var isSearching by remember { mutableStateOf(false) }
     var hasSearched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var isSavingWord by remember(verse.passageKey, word) { mutableStateOf(false) }
+    var isWordSaved by remember(verse.passageKey, word) { mutableStateOf(false) }
+    var saveWordError by remember(verse.passageKey, word) { mutableStateOf<String?>(null) }
+    val surfaceWordTarget = remember(verse.passageKey, word) {
+        StudyTargetInput.fromSurfaceWord(verse, word)
+    }
 
     fun loadOccurrences(loadMore: Boolean) {
         if (isSearching) return
@@ -1113,6 +1121,35 @@ private fun WordInspectorSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            OutlinedButton(
+                enabled = !isSavingWord && !isWordSaved,
+                onClick = {
+                    scope.launch {
+                        isSavingWord = true
+                        saveWordError = null
+                        try {
+                            studyRepository.addBookmark(surfaceWordTarget)
+                            isWordSaved = true
+                        } catch (failure: Exception) {
+                            saveWordError = failure.message ?: "Could not save this word."
+                        } finally {
+                            isSavingWord = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    when {
+                        isWordSaved -> "Saved to Library"
+                        isSavingWord -> "Saving…"
+                        else -> "Save word to Library"
+                    }
+                )
+            }
+            saveWordError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
+            }
             Button(
                 enabled = !isSearching && !hasSearched,
                 onClick = { loadOccurrences(loadMore = false) },

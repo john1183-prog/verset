@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.johndev.verset.data.AppDatabase
+import com.johndev.verset.data.Verse
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -821,6 +822,50 @@ class StudyRepositoryTest {
 
             assertFalse(repository.notesFlow().first().isNotEmpty())
             assertFalse(repository.highlightsFlow().first().isNotEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+
+    @Test
+    fun surfaceWordBookmarkUsesStablePassageScopedIdentity() = runBlocking {
+        val verse = Verse(
+            id = 42_003_016L,
+            bookIndex = 42,
+            book = "John",
+            chapter = 3,
+            verse = 16,
+            text = "For God so loved the world",
+            passageKey = "kjv-native:John:3:16"
+        )
+        val lowerCase = StudyTargetInput.fromSurfaceWord(verse, "loved")
+        val upperCase = StudyTargetInput.fromSurfaceWord(verse, "LOVED")
+
+        assertEquals("surface_word", lowerCase.targetType)
+        assertEquals("surface-word:kjv-native:John:3:16:loved", lowerCase.targetKey)
+        assertEquals(lowerCase.targetKey, upperCase.targetKey)
+        assertEquals("loved · John 3:16", lowerCase.referenceSnapshot)
+        assertEquals("loved", lowerCase.textSnapshot)
+        assertTrue(
+            "A word not present in the passage must not become a study target",
+            runCatching { StudyTargetInput.fromSurfaceWord(verse, "mercy") }.isFailure
+        )
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            repository.addBookmark(lowerCase)
+            repository.addBookmark(upperCase)
+
+            val saved = repository.bookmarksFlow().first()
+            assertEquals(1, saved.size)
+            assertEquals(lowerCase.targetKey, saved.single().targetKey)
+            assertEquals("surface_word", saved.single().targetType)
+            assertEquals("loved · John 3:16", saved.single().referenceSnapshot)
         } finally {
             database.close()
         }

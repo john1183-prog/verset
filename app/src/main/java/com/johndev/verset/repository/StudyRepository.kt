@@ -47,6 +47,28 @@ data class StudyTargetInput(
                 startVerseLabel = verse.verse.toString()
             )
         }
+
+        /**
+         * Saves a printed surface word in its passage context. This deliberately
+         * does not claim a lemma, Strong's number, morphology, or lexical meaning.
+         */
+        fun fromSurfaceWord(verse: Verse, word: String): StudyTargetInput {
+            require(word.matches(Regex("[\\p{L}\\p{N}]+"))) {
+                "A surface word must contain only letters or numbers."
+            }
+            require(Regex("[\\p{L}\\p{N}]+").findAll(verse.text)
+                .any { it.value.equals(word, ignoreCase = true) }) {
+                "The selected word does not occur in the supplied passage."
+            }
+            val passage = fromVerse(verse)
+            val normalizedWord = word.lowercase(Locale.ROOT)
+            return passage.copy(
+                targetKey = "surface-word:${verse.passageKey}:$normalizedWord",
+                targetType = "surface_word",
+                referenceSnapshot = "$word · ${passage.referenceSnapshot}",
+                textSnapshot = word
+            )
+        }
     }
 }
 
