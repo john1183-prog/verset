@@ -3,12 +3,12 @@ package com.johndev.verset.data
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import kotlinx.coroutines.runBlocking
-import org.json.JSONObject
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
@@ -52,7 +52,7 @@ class ResourceReleaseRecoveryTest {
                     isActive = true
                 )
             )
-            dao.insertSource(
+            database.provenanceDao().insertSource(
                 ProvenanceSourceEntity(
                     sourceId = "test.recovery.source",
                     sourceKey = "test-recovery-source",
