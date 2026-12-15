@@ -78,6 +78,7 @@ fun ReaderScreen(
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
     jumpVerse: Int? = null,
+    jumpWord: String? = null,
     onOpenGlobalSearch: () -> Unit = {},
     onJumpConsumed: () -> Unit = {}
 ) {
@@ -162,6 +163,7 @@ fun ReaderScreen(
     }
 
     var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
+    var pendingWordToInspect by remember { mutableStateOf<String?>(null) }
     var pendingReadingOffset by remember { mutableStateOf(0f) }
     var sessions by remember { mutableStateOf<List<StudySessionView>?>(null) }
     LaunchedEffect(studyRepository) {
@@ -247,7 +249,7 @@ fun ReaderScreen(
     var highlightedVerseId by remember { mutableStateOf<Long?>(null) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(jumpTarget, jumpVerse, activeSessionId, books, sessionsLoaded) {
+    LaunchedEffect(jumpTarget, jumpVerse, jumpWord, activeSessionId, books, sessionsLoaded) {
         // Resolve the active session before consuming an external navigation
         // request, otherwise a late session emission could overwrite that jump
         // with an older saved position.
@@ -262,6 +264,7 @@ fun ReaderScreen(
             prefs.lastBookIndex = targetBook
             prefs.lastChapter = targetChapter
             pendingVerseToScroll = jumpVerse
+            pendingWordToInspect = jumpWord
             pendingReadingOffset = 0f
 
             // A resumed session may navigate to the same saved passage. Restore
@@ -331,7 +334,17 @@ fun ReaderScreen(
                 index = idx,
                 scrollOffset = pendingReadingOffset.roundToInt()
             )
-            highlightedVerseId = verses[idx].id
+            val targetVerse = verses[idx]
+            highlightedVerseId = targetVerse.id
+            pendingWordToInspect?.let { requestedWord ->
+                val matchedWord = Regex("[\\p{L}\\p{N}]+")
+                    .findAll(targetVerse.text)
+                    .firstOrNull { it.value.equals(requestedWord, ignoreCase = true) }
+                if (matchedWord != null) {
+                    wordInspector = targetVerse to matchedWord.value
+                }
+            }
+            pendingWordToInspect = null
             scrollToVerse = null
             pendingReadingOffset = 0f
         }
