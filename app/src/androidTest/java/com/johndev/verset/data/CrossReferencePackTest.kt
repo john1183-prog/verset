@@ -84,6 +84,22 @@ class CrossReferencePackTest {
             assertEquals(1, app.db.provenanceDao().recordCountForRelease(releaseId))
 
 
+            val pageCount = app.db.openHelper.writableDatabase.query("PRAGMA page_count").use {
+                it.moveToFirst()
+                it.getLong(0)
+            }
+            val pageSize = app.db.openHelper.writableDatabase.query("PRAGMA page_size").use {
+                it.moveToFirst()
+                it.getLong(0)
+            }
+            Log.i(
+                "CrossReferencePackTest",
+                "Import took ${elapsedMs}ms; peak sampled Java heap=${peakJavaHeapBytes.get()} bytes; " +
+                    "peak sampled process PSS=${peakPssKb.get()} KiB; graph nodes=139241; edges=305891; " +
+                    "database pages=${pageCount}; pageSize=${pageSize}; " +
+                    "databaseBytes=${pageCount * pageSize}. Emulator-only measurement."
+            )
+
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
@@ -152,21 +168,6 @@ class CrossReferencePackTest {
                 assertTrue("The installed graph must have no foreign-key violations", !cursor.moveToFirst())
             }
 
-            val pageCount = app.db.openHelper.writableDatabase.query("PRAGMA page_count").use {
-                it.moveToFirst()
-                it.getLong(0)
-            }
-            val pageSize = app.db.openHelper.writableDatabase.query("PRAGMA page_size").use {
-                it.moveToFirst()
-                it.getLong(0)
-            }
-            Log.i(
-                "CrossReferencePackTest",
-                "Import took ${elapsedMs}ms; peak sampled Java heap=${peakJavaHeapBytes.get()} bytes; " +
-                    "peak sampled process PSS=${peakPssKb.get()} KiB; graph nodes=139241; edges=305891; " +
-                    "database pages=${pageCount}; pageSize=${pageSize}; " +
-                    "databaseBytes=${pageCount * pageSize}. Emulator-only measurement."
-            )
             assertEquals(CrossReferencePackPhase.INSTALLED, CrossReferenceLoadState.status.value.phase)
             assertTrue(
                 "The persisted graph should have its own content fingerprint",
