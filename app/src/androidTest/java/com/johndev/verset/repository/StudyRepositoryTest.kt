@@ -858,7 +858,10 @@ class StudyRepositoryTest {
             .build()
         try {
             val repository = StudyRepository(database)
+            assertFalse(repository.bookmarkExistsFlow(lowerCase.targetKey).first())
+
             repository.addBookmark(lowerCase)
+            assertTrue(repository.bookmarkExistsFlow(lowerCase.targetKey).first())
             repository.addBookmark(upperCase)
 
             val saved = repository.bookmarksFlow().first()
@@ -866,6 +869,9 @@ class StudyRepositoryTest {
             assertEquals(lowerCase.targetKey, saved.single().targetKey)
             assertEquals("surface_word", saved.single().targetType)
             assertEquals("John 3:16", saved.single().referenceSnapshot)
+
+            repository.removeBookmark(lowerCase.targetKey)
+            assertFalse(repository.bookmarkExistsFlow(lowerCase.targetKey).first())
         } finally {
             database.close()
         }
