@@ -8,11 +8,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlinx.coroutines.runBlocking
 
 @RunWith(AndroidJUnit4::class)
 class ResourceReleaseRecoveryTest {
     @Test
-    fun cleanupRemovesOnlyUnverifiedStagingReleases() {
+    fun cleanupRemovesOnlyUnverifiedStagingReleases() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
