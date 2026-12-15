@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 
 @RunWith(AndroidJUnit4::class)
 class ResourceReleaseRecoveryTest {
@@ -19,8 +20,11 @@ class ResourceReleaseRecoveryTest {
             .allowMainThreadQueries()
             .build()
         try {
+            val manifest = context.assets.open("resource_packs/kjv_crossreferences_manifest.json")
+                .bufferedReader()
+                .use { JSONObject(it.readText()) }
             val dao = database.resourceDao()
-            val resourceId = "test.cross-reference-recovery"
+            val resourceId = manifest.getString("resourceId")
             dao.insertResource(
                 ResourceEntity(
                     resourceId = resourceId,
@@ -49,7 +53,7 @@ class ResourceReleaseRecoveryTest {
                 )
             )
 
-            assertEquals(1, dao.deleteUnverifiedReleases(resourceId))
+            CrossReferenceLoader.refresh(context, database)
             assertNull(dao.releaseById("test.release.incomplete"))
             assertNotNull(dao.releaseById("test.release.verified"))
         } finally {
