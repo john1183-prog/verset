@@ -77,6 +77,11 @@ import java.util.Calendar
 import java.util.Date
 import kotlin.random.Random
 
+private fun localCalendarDayKey(): Long =
+    Calendar.getInstance().let { calendar ->
+        calendar.get(Calendar.YEAR) * 1_000L + calendar.get(Calendar.DAY_OF_YEAR)
+    }
+
 @Composable
 fun ExploreScreen(
     repository: BibleRepository,
@@ -135,11 +140,21 @@ fun ExploreScreen(
         }
     }
 
-    // Use the device's local calendar day so the selection changes at local
-    // midnight, not at an arbitrary UTC boundary.
-    val todayKey = remember {
-        Calendar.getInstance().let { calendar ->
-            calendar.get(Calendar.YEAR) * 1_000L + calendar.get(Calendar.DAY_OF_YEAR)
+    // Keep the daily selection aligned with the device's local calendar day.
+    // A one-shot delay avoids polling or an always-running rendering loop.
+    var todayKey by remember { mutableStateOf(localCalendarDayKey()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = Calendar.getInstance()
+            val nextLocalMidnight = (now.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            delay((nextLocalMidnight.timeInMillis - System.currentTimeMillis()).coerceAtLeast(1L))
+            todayKey = localCalendarDayKey()
         }
     }
     // Tags may eventually be attached to words, topics and other study
