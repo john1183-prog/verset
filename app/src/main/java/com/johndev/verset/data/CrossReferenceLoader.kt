@@ -137,53 +137,53 @@ object CrossReferenceLoader {
 
     suspend fun refresh(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
         installMutex.withLock {
-        val manifest = readManifest(context)
-        val resourceId = manifest.getString("resourceId")
-        val releaseId = manifest.getString("releaseId")
-        val source = manifest.getJSONObject("source")
-        val expectedSha256 = source.getString("dataFileSha256")
-        val coverage = manifest.getJSONObject("coverage")
-        val expectedNodes = manifest.getJSONObject("transformation").getInt("totalNodes")
-        val expectedEdges = manifest.getJSONObject("transformation").getInt("totalEdges")
-
-        // A process may die after staging a release and committing some batches.
-        // Serialize recovery with install/remove, then discard only unverified
-        // releases. Previously verified releases remain available for rollback.
-        db.withTransaction {
-            db.resourceDao().deleteUnverifiedReleases(resourceId)
-        }
-        val active = db.resourceDao().activeRelease(resourceId)
-
-        if (
-            active != null && active.releaseId == releaseId &&
-            active.isVerified &&
-            active.payloadSha256 == expectedSha256
-        ) {
-            val graph = db.resourceGraphDao()
-            val storedGraphDigest = active.contentSha256
-            val actualGraphDigest = graphContentSha256ForRelease(db, releaseId)
-            val valid = storedGraphDigest != null &&
-                storedGraphDigest.matches(Regex("^[0-9a-f]{64}$")) &&
-                storedGraphDigest == actualGraphDigest &&
-                graph.nodeCountForRelease(releaseId) == expectedNodes &&
-                graph.edgeCountForRelease(releaseId) == expectedEdges &&
-                graph.invalidEdgeCountForRelease(releaseId) == 0 &&
-                db.provenanceDao().recordCountForRelease(releaseId) == 1
-            if (valid) {
-                CrossReferenceLoadState.installed(coverage.getInt("rawSourceRecords"))
-            } else {
-                CrossReferenceLoadState.failed(
-                    "The installed cross-reference data failed its integrity checks. Reinstall it."
-                )
+            val manifest = readManifest(context)
+            val resourceId = manifest.getString("resourceId")
+            val releaseId = manifest.getString("releaseId")
+            val source = manifest.getJSONObject("source")
+            val expectedSha256 = source.getString("dataFileSha256")
+            val coverage = manifest.getJSONObject("coverage")
+            val expectedNodes = manifest.getJSONObject("transformation").getInt("totalNodes")
+            val expectedEdges = manifest.getJSONObject("transformation").getInt("totalEdges")
+    
+            // A process may die after staging a release and committing some batches.
+            // Serialize recovery with install/remove, then discard only unverified
+            // releases. Previously verified releases remain available for rollback.
+            db.withTransaction {
+                db.resourceDao().deleteUnverifiedReleases(resourceId)
             }
-        } else {
-            val message = if (active != null) {
-                "An earlier release remains installed. The current release is available as an update."
+            val active = db.resourceDao().activeRelease(resourceId)
+    
+            if (
+                active != null && active.releaseId == releaseId &&
+                active.isVerified &&
+                active.payloadSha256 == expectedSha256
+            ) {
+                val graph = db.resourceGraphDao()
+                val storedGraphDigest = active.contentSha256
+                val actualGraphDigest = graphContentSha256ForRelease(db, releaseId)
+                val valid = storedGraphDigest != null &&
+                    storedGraphDigest.matches(Regex("^[0-9a-f]{64}$")) &&
+                    storedGraphDigest == actualGraphDigest &&
+                    graph.nodeCountForRelease(releaseId) == expectedNodes &&
+                    graph.edgeCountForRelease(releaseId) == expectedEdges &&
+                    graph.invalidEdgeCountForRelease(releaseId) == 0 &&
+                    db.provenanceDao().recordCountForRelease(releaseId) == 1
+                if (valid) {
+                    CrossReferenceLoadState.installed(coverage.getInt("rawSourceRecords"))
+                } else {
+                    CrossReferenceLoadState.failed(
+                        "The installed cross-reference data failed its integrity checks. Reinstall it."
+                    )
+                }
             } else {
-                null
+                val message = if (active != null) {
+                    "An earlier release remains installed. The current release is available as an update."
+                } else {
+                    null
+                }
+                CrossReferenceLoadState.available(message)
             }
-            CrossReferenceLoadState.available(message)
-        }
         }
     }
 
