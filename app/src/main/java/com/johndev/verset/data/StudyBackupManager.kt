@@ -31,7 +31,6 @@ class StudyBackupManager(private val database: AppDatabase) {
         val sqlite = database.openHelper.writableDatabase
         val counts = linkedMapOf<String, Int>()
         val writer = JsonWriter(OutputStreamWriter(LimitedOutputStream(output), StandardCharsets.UTF_8))
-        writer.setSerializeNulls(true)
 
         // A single SQLite transaction keeps all exported tables from representing
         // different moments if another part of the app changes study data mid-export.
