@@ -127,9 +127,40 @@ class BibleBootstrapTest {
         assertEquals(1, secondPage.verses.size)
         assertTrue("Adjacent search pages must not repeat the same verse", firstPage.verses.single().id != secondPage.verses.single().id)
 
-        val changedInitialTypo = repository.searchVerses("xegotten")
-        assertTrue("Typo correction should consider words with a different first letter", changedInitialTypo.totalCount > 0)
-        assertTrue(changedInitialTypo.correctedWords.containsKey("xegotten"))
+        // Stress the bounded correction candidate query: hundreds of same-
+        // initial distractors must not starve the correct alternate-initial term.
+        val decoyTokens = (0 until 600).map { "x" + it.toString(36).padStart(7, '0') }
+        database.surfaceTermDao().insertTerms(
+            decoyTokens.map { token ->
+                SurfaceTermEntity(
+                    resourceReleaseId = activeRelease.releaseId,
+                    token = token,
+                    tokenLength = token.length,
+                    initial = token.first().toString()
+                )
+            }
+        )
+        try {
+            val changedInitialTypo = repository.searchVerses("xegotten")
+            assertTrue(
+                "A common initial must not starve alternate-initial typo candidates",
+                changedInitialTypo.totalCount > 0
+            )
+            assertEquals("begotten", changedInitialTypo.correctedWords["xegotten"])
+        } finally {
+            database.openHelper.writableDatabase.beginTransaction()
+            try {
+                decoyTokens.forEach { token ->
+                    database.openHelper.writableDatabase.execSQL(
+                        "DELETE FROM surface_terms WHERE resourceReleaseId = ? AND token = ?",
+                        arrayOf(activeRelease.releaseId, token)
+                    )
+                }
+                database.openHelper.writableDatabase.setTransactionSuccessful()
+            } finally {
+                database.openHelper.writableDatabase.endTransaction()
+            }
+        }
 
         val countBeforeSecondBootstrap = verseCount
         BibleLoader.loadIfNeeded(app, database)
