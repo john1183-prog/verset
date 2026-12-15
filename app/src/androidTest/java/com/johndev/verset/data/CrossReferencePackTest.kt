@@ -83,6 +83,7 @@ class CrossReferencePackTest {
             assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
             assertEquals(1, app.db.provenanceDao().recordCountForRelease(releaseId))
 
+
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
@@ -95,7 +96,7 @@ class CrossReferencePackTest {
 
             // Measure the current OFFSET query at increasing depths. Keep this diagnostic
             // rather than enforcing emulator-specific latency thresholds in CI.
-            for (offset in listOf(0, 75_000, 150_000, 300_000)) {
+            for (offset in listOf(0, 75_000, 150_000)) {
                 val queryStartedAt = SystemClock.elapsedRealtime()
                 val page = graphDao.exploreCrossReferencePage(limit = 51, offset = offset)
                 val queryElapsedMs = SystemClock.elapsedRealtime() - queryStartedAt
