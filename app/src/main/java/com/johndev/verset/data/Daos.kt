@@ -28,6 +28,10 @@ interface ResourceDao {
     @Query("SELECT * FROM resource_releases WHERE resourceId = :resourceId")
     suspend fun releasesByResource(resourceId: String): List<ResourceReleaseEntity>
 
+    /** Remove interrupted staging releases; verified releases are retained for rollback. */
+    @Query("DELETE FROM resource_releases WHERE resourceId = :resourceId AND isVerified = 0")
+    suspend fun deleteUnverifiedReleases(resourceId: String): Int
+
     @Query("UPDATE resource_releases SET isActive = 0 WHERE resourceId = :resourceId")
     suspend fun deactivateReleases(resourceId: String)
 
