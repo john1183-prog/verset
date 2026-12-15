@@ -1093,12 +1093,31 @@ interface SurfaceTermDao {
         INNER JOIN resource_releases rr ON rr.releaseId = st.resourceReleaseId
         WHERE rr.resourceId = :resourceId
           AND rr.isActive = 1 AND rr.isVerified = 1
+          AND st.initial = :initial
           AND st.tokenLength BETWEEN :minLength AND :maxLength
-        ORDER BY CASE WHEN st.initial = :initial THEN 0 ELSE 1 END,
-                 ABS(st.tokenLength - :wordLength), st.token
+        ORDER BY ABS(st.tokenLength - :wordLength), st.token
         LIMIT :limit
     """)
-    suspend fun candidates(
+    suspend fun candidatesWithInitial(
+        resourceId: String,
+        initial: String,
+        wordLength: Int,
+        minLength: Int,
+        maxLength: Int,
+        limit: Int
+    ): List<String>
+
+    @Query("""
+        SELECT st.token FROM surface_terms st
+        INNER JOIN resource_releases rr ON rr.releaseId = st.resourceReleaseId
+        WHERE rr.resourceId = :resourceId
+          AND rr.isActive = 1 AND rr.isVerified = 1
+          AND st.initial != :initial
+          AND st.tokenLength BETWEEN :minLength AND :maxLength
+        ORDER BY ABS(st.tokenLength - :wordLength), st.token
+        LIMIT :limit
+    """)
+    suspend fun candidatesWithOtherInitials(
         resourceId: String,
         initial: String,
         wordLength: Int,
