@@ -87,6 +87,8 @@ data class WorkspaceStateInput(
 class StudyRepository(private val db: AppDatabase) {
     fun notesFlow(): Flow<List<StudyNoteView>> = db.studyNoteDao().allViewsFlow()
     fun bookmarksFlow(): Flow<List<BookmarkView>> = db.bookmarkDao().allFlow()
+    fun bookmarkExistsFlow(targetKey: String): Flow<Boolean> =
+        db.bookmarkDao().existsForTargetKeyFlow(targetKey)
     fun highlightsFlow(): Flow<List<HighlightView>> = db.highlightDao().allFlow()
     fun collectionsFlow(): Flow<List<CollectionView>> = db.studyCollectionDao().allFlow()
     fun collectionItemsFlow(collectionId: String): Flow<List<CollectionItemView>> =
