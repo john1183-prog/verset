@@ -370,10 +370,20 @@ fun ExploreScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(
-                            onClick = { onOpenPassage(link.targetBookIndex, link.targetChapter, link.targetVerse) },
-                            modifier = Modifier.align(Alignment.End)
-                        ) { Text("Open linked passage") }
+                        Column(Modifier.fillMaxWidth()) {
+                            TextButton(
+                                onClick = {
+                                    onOpenPassage(link.sourceBookIndex, link.sourceChapter, link.sourceVerse)
+                                },
+                                modifier = Modifier.align(Alignment.Start)
+                            ) { Text("Open source passage") }
+                            TextButton(
+                                onClick = {
+                                    onOpenPassage(link.targetBookIndex, link.targetChapter, link.targetVerse)
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) { Text("Open linked passage") }
+                        }
                     }
                 }
             }
