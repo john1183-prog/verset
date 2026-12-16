@@ -275,6 +275,53 @@ class CrossReferencePackTest {
             """ + stableOrder + " LIMIT 51"
             val stableNextOffsetSql = stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051"
             val database = app.db.openHelper.readableDatabase
+
+            // Diagnostic only: force an anchor-first join order and the existing
+            // passageAnchorId/sourceNodeKey indexes. This is deliberately not used
+            // by production DAO code. Exact ordered identities must match before
+            // its plan or timings are considered useful.
+            val anchorFirstSql = exploreSql.substringBefore("FROM ") + """
+                FROM passage_anchors sourceAnchor
+                CROSS JOIN resource_nodes source
+                    INDEXED BY index_resource_nodes_passageAnchorId
+                    ON source.passageAnchorId = sourceAnchor.id
+                CROSS JOIN relationship_edges edge
+                    INDEXED BY index_relationship_edges_sourceNodeKey
+                    ON edge.sourceNodeKey = source.nodeKey
+                   AND edge.relationshipType = 'cross_reference'
+                INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+                INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+                INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+                INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+                INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+                WHERE source.nodeType = 'phrase_anchor'
+                  AND resourceRelease.isActive = 1
+                  AND resourceRelease.isVerified = 1
+                ORDER BY sourceAnchor.bookOrder,
+                         CAST(sourceAnchor.chapterLabel AS INTEGER),
+                         CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                         source.sourceKey, target.sourceKey, edge.relationshipId
+                LIMIT 51 OFFSET 150000
+            """.trimIndent()
+            Log.i(
+                "CrossReferencePackTest",
+                "Anchor-first forced-index query plan: ${explain(anchorFirstSql, emptyArray()).joinToString(" | ")}"
+            )
+            val anchorFirstStartedAt = SystemClock.elapsedRealtime()
+            val anchorFirstDeepIds = database.query(anchorFirstSql, emptyArray()).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            val anchorFirstElapsedMs = SystemClock.elapsedRealtime() - anchorFirstStartedAt
+            assertEquals(
+                "Anchor-first diagnostic must preserve the exact deep-page relationship order",
+                stableDeepIds,
+                anchorFirstDeepIds
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Anchor-first diagnostic deep page matched all ${anchorFirstDeepIds.size} relationship IDs; " +
+                    "elapsed=${anchorFirstElapsedMs}ms. Diagnostic only; no production query changed."
+            )
             fun explain(sql: String, args: Array<Any?>): List<String> =
                 database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
                     buildList {
