@@ -331,7 +331,7 @@ class CrossReferencePackTest {
                     keysetTimings += SystemClock.elapsedRealtime() - startedAt
                 } else {
                     var startedAt = SystemClock.elapsedRealtime()
-                    keysetIds = keysetQuery()
+                    keysetIds = keysetQuery(cursorTuple)
                     keysetTimings += SystemClock.elapsedRealtime() - startedAt
                     startedAt = SystemClock.elapsedRealtime()
                     stableNextOffsetIds = stableNextOffsetQuery()
