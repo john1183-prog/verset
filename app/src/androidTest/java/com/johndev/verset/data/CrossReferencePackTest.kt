@@ -275,6 +275,12 @@ class CrossReferencePackTest {
             """ + stableOrder + " LIMIT 51"
             val stableNextOffsetSql = stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051"
             val database = app.db.openHelper.readableDatabase
+            fun explain(sql: String, args: Array<Any?>): List<String> =
+                database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(3))
+                    }
+                }
 
             // Diagnostic only: force an anchor-first join order and the existing
             // passageAnchorId/sourceNodeKey indexes. This is deliberately not used
@@ -322,12 +328,6 @@ class CrossReferencePackTest {
                 "Anchor-first diagnostic deep page matched all ${anchorFirstDeepIds.size} relationship IDs; " +
                     "elapsed=${anchorFirstElapsedMs}ms. Diagnostic only; no production query changed."
             )
-            fun explain(sql: String, args: Array<Any?>): List<String> =
-                database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
-                    buildList {
-                        while (cursor.moveToNext()) add(cursor.getString(3))
-                    }
-                }
             Log.i(
                 "CrossReferencePackTest",
                 "Deep OFFSET query plan: ${explain(stableNextOffsetSql, emptyArray()).joinToString(" | ")}"
