@@ -103,3 +103,27 @@ Observed results for 51 rows per page, including the look-ahead row:
 This is a strong signal to continue investigating keyset pagination, but it is still one CI emulator run. It is not a physical-device result or a guarantee of user-perceived improvement. Cache state, emulator scheduling, and the query plan can affect timings. In particular, the earlier OFFSET query plan showed a temporary B-tree for ORDER BY; the experiment has not yet established that keyset pagination removes that sort or reduces its memory cost.
 
 **Decision:** keep the production DAO and schema unchanged for now. Next, capture and compare `EXPLAIN QUERY PLAN` for both first-page and deep-page keyset queries, then test multiple cursor boundaries (including ties and end-of-results) and compare first-page latency. Only then consider adding a cursor-based production DAO/API. Preserve the existing OFFSET path until the replacement is proven equivalent and safe for callers.
+
+
+## Keyset cursor validation — workflow #236
+
+The expanded validation ran on commit `d2b13a215ae9b1790c5d33b6ffa6756e9ba15ea4` (workflow run ID `49787914920`) on the Android API 35 x86_64 emulator. The workflow completed successfully: APK build and pinned-source verification passed, and the instrumented test report records **31 tests, 0 failures, 0 errors, and 0 skipped**. The cross-reference installation, provenance assertions, cursor equivalence checks, and end-of-results assertion all ran inside the long-running cross-reference instrumentation test.
+
+### Deep-page comparison
+
+For 51-row pages at the logical deep-page boundary, the paired five-run measurements were:
+
+- OFFSET: `[5334, 5301, 5214, 5135, 5149]` ms; median **5,214 ms**.
+- Keyset: `[1464, 1437, 1412, 1401, 1400]` ms; median **1,412 ms**.
+- Keyset median was about **72.9% lower** (about **3.69× faster**) in this single CI emulator run.
+- All five measured ordered relationship-ID comparisons passed.
+- Additional cursor boundaries at offsets 0, 49, 75,000, and 150,050 were compared against the corresponding OFFSET page when present; the final-row cursor was asserted to return an empty page.
+- The five-column order had **0 duplicate groups** in this fixture. `relationshipId` remains the final cursor tie-breaker to make the cursor uniquely deterministic.
+
+The import took 110,257 ms; sampled peak Java heap was 47,918,304 bytes (about 45.7 MiB), sampled peak process PSS was 292,368 KiB (about 285.5 MiB), and the SQLite database remained 270,663,680 bytes (66,080 × 4,096-byte pages). These are emulator-only observations and show substantial run-to-run variability from earlier runs.
+
+### Query-plan finding and decision
+
+Both the deep OFFSET and deep keyset queries still report `USE TEMP B-TREE FOR ORDER BY`. The keyset predicate reduces the measured deep-page work in this fixture, but it **does not eliminate the sort**. Therefore the current evidence supports keyset pagination as a promising deep-page optimization, not as a complete ordering/index optimization.
+
+**Decision remains unchanged:** do not replace the production DAO/API or schema yet. The next experiment should focus on whether a schema/query ordering strategy can reduce the temporary sort while preserving exact stable ordering and provenance joins. Any proposed production keyset API must also preserve existing caller behavior, first-page latency, and deterministic ordering. The current OFFSET path remains the production path until those checks pass. All timing figures are CI emulator measurements, not physical-device guarantees.
