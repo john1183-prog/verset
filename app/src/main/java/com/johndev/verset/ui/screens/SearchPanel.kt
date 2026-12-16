@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.Verse
+import kotlinx.coroutines.CancellationException
 
 /**
  * Hierarchical search panel — replaces the previous flat search flow with a
@@ -236,8 +237,35 @@ fun SearchPanel(
             // ── Level 2: Chapter grid ─────────────────────────────────────────
             is SearchLevel.Chapters -> {
                 var loadingChapter by remember { mutableStateOf<Int?>(null) }
+                var chapterLoadError by remember(l.book.bookIndex) { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 var jumpInput by remember { mutableStateOf("") }
+
+                fun openChapter(chapter: Int) {
+                    if (loadingChapter != null) return
+                    if (loadVerses == null) {
+                        onNavigate(l.book.bookIndex, chapter, null)
+                        return
+                    }
+                    loadingChapter = chapter
+                    chapterLoadError = null
+                    scope.launch {
+                        try {
+                            val verses = loadVerses(l.book.bookIndex, chapter)
+                            if (verses.isNotEmpty()) {
+                                level = SearchLevel.Verses(l.book, chapter, verses)
+                            } else {
+                                onNavigate(l.book.bookIndex, chapter, null)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            chapterLoadError = "Couldn't load ${l.book.name} $chapter. Try again."
+                        } finally {
+                            loadingChapter = null
+                        }
+                    }
+                }
 
                 Column(Modifier.fillMaxSize()) {
                     Row(
@@ -270,24 +298,21 @@ fun SearchPanel(
                                     onClick = {
                                         val ch = jumpInput.toIntOrNull()
                                         if (ch != null && ch in 1..l.book.chapterCount) {
-                                            loadingChapter = ch
-                                            scope.launch {
-                                                if (loadVerses != null) {
-                                                    val verses = loadVerses(l.book.bookIndex, ch)
-                                                    level = if (verses.isNotEmpty())
-                                                        SearchLevel.Verses(l.book, ch, verses)
-                                                    else { onNavigate(l.book.bookIndex, ch, null); level }
-                                                } else {
-                                                    onNavigate(l.book.bookIndex, ch, null)
-                                                }
-                                                loadingChapter = null
-                                            }
+                                            openChapter(ch)
                                         }
                                     },
                                     enabled = jumpInput.toIntOrNull()?.let { it in 1..l.book.chapterCount } == true
                                 ) { Text("Go") }
                             }
                         }
+                    }
+                    chapterLoadError?.let { message ->
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
@@ -308,23 +333,7 @@ fun SearchPanel(
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .clickable(enabled = loadingChapter == null) {
-                                    if (loadVerses != null) {
-                                        // Load verses then transition to verse grid
-                                        loadingChapter = ch
-                                        scope.launch {
-                                            val verses = loadVerses(l.book.bookIndex, ch)
-                                            if (verses.isNotEmpty()) {
-                                                level = SearchLevel.Verses(l.book, ch, verses)
-                                            } else {
-                                                // Empty chapter (shouldn't happen) — navigate directly
-                                                onNavigate(l.book.bookIndex, ch, null)
-                                            }
-                                            loadingChapter = null
-                                        }
-                                    } else {
-                                        // Picker mode (no verse selection needed) — navigate directly
-                                        onNavigate(l.book.bookIndex, ch, null)
-                                    }
+                                    openChapter(ch)
                                 },
                             contentAlignment = Alignment.Center
                         ) {
