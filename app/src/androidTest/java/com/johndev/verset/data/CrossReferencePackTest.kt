@@ -274,10 +274,25 @@ class CrossReferencePackTest {
                 ) > (?, ?, ?, ?, ?, ?)
             """ + stableOrder + " LIMIT 51"
             val stableNextOffsetSql = stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051"
-            val keysetQuery = {
-                app.db.openHelper.readableDatabase.query(
+            val database = app.db.openHelper.readableDatabase
+            fun explain(sql: String, args: Array<Any?>): List<String> =
+                database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(3))
+                    }
+                }
+            Log.i(
+                "CrossReferencePackTest",
+                "Deep OFFSET query plan: ${explain(stableNextOffsetSql, emptyArray()).joinToString(" | ")}"
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Deep keyset query plan: ${explain(keysetSql, cursorTuple.toTypedArray()).joinToString(" | ")}"
+            )
+            val keysetQuery = { tuple: List<Any> ->
+                database.query(
                     keysetSql,
-                    cursorTuple.toTypedArray()
+                    tuple.toTypedArray()
                 ).use { cursor ->
                     buildList {
                         while (cursor.moveToNext()) add(cursor.getString(0))
@@ -298,7 +313,7 @@ class CrossReferencePackTest {
             // Warm both query paths, then alternate their order to reduce systematic
             // cache/order bias. Compare identities on every measured iteration.
             val warmOffsetIds = stableNextOffsetQuery()
-            val warmKeysetIds = keysetQuery()
+            val warmKeysetIds = keysetQuery(cursorTuple)
             assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
             assertEquals(51, warmKeysetIds.size)
 
@@ -312,7 +327,7 @@ class CrossReferencePackTest {
                     stableNextOffsetIds = stableNextOffsetQuery()
                     offsetTimings += SystemClock.elapsedRealtime() - startedAt
                     startedAt = SystemClock.elapsedRealtime()
-                    keysetIds = keysetQuery()
+                    keysetIds = keysetQuery(cursorTuple)
                     keysetTimings += SystemClock.elapsedRealtime() - startedAt
                 } else {
                     var startedAt = SystemClock.elapsedRealtime()
@@ -341,6 +356,64 @@ class CrossReferencePackTest {
                     "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
                     "all five ordered identity comparisons passed."
             )
+            // Verify keyset equivalence at the beginning, page boundary, a mid/deep
+            // boundary, and the final row. The last-row cursor must yield an empty page.
+            fun cursorAt(offset: Int): List<Any> =
+                database.query(
+                    """
+                    SELECT sourceAnchor.bookOrder,
+                           CAST(sourceAnchor.chapterLabel AS INTEGER),
+                           CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                           source.sourceKey,
+                           target.sourceKey,
+                           edge.relationshipId
+                    FROM $fromAndWhere
+                    $stableOrder
+                    LIMIT 1 OFFSET $offset
+                    """.trimIndent(),
+                    emptyArray()
+                ).use { cursor ->
+                    assertTrue("Cursor row at offset $offset must exist", cursor.moveToFirst())
+                    listOf(
+                        cursor.getInt(0),
+                        cursor.getInt(1),
+                        cursor.getInt(2),
+                        cursor.getString(3),
+                        cursor.getString(4),
+                        cursor.getString(5)
+                    )
+                }
+            val totalExploreRows = database.query(
+                "SELECT COUNT(*) FROM $fromAndWhere",
+                emptyArray()
+            ).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getInt(0)
+            }
+            for (boundaryOffset in listOf(0, 49, 75_000, 150_050).filter { it < totalExploreRows }) {
+                val expected = database.query(
+                    stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET ${boundaryOffset + 1}",
+                    emptyArray()
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0))
+                    }
+                }
+                val actual = keysetQuery(cursorAt(boundaryOffset))
+                assertEquals(
+                    "Keyset must match OFFSET after cursor boundary $boundaryOffset",
+                    expected,
+                    actual
+                )
+            }
+            if (totalExploreRows > 0) {
+                val finalRowCursor = cursorAt(totalExploreRows - 1)
+                assertTrue(
+                    "Keyset after the final row must return no results",
+                    keysetQuery(finalRowCursor).isEmpty()
+                )
+            }
+
             val exploreSample = firstExplorePage.first()
             assertTrue(exploreSample.sourceBookIndex in 0..65)
             assertTrue(exploreSample.targetBookIndex in 0..65)
