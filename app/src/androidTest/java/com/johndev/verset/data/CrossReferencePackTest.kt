@@ -253,10 +253,10 @@ class CrossReferencePackTest {
                 arrayOf(cursorRelationshipId)
             ).use { cursor ->
                 assertTrue("The deep-page cursor row must resolve", cursor.moveToFirst())
-                listOf(
-                    cursor.getInt(0).toString(),
-                    cursor.getInt(1).toString(),
-                    cursor.getInt(2).toString(),
+                listOf<Any>(
+                    cursor.getInt(0),
+                    cursor.getInt(1),
+                    cursor.getInt(2),
                     cursor.getString(3),
                     cursor.getString(4),
                     cursor.getString(5)
