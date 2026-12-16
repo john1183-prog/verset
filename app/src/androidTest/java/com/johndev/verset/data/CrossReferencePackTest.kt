@@ -187,6 +187,121 @@ class CrossReferencePackTest {
                 )
                 assertEquals("Expected a complete look-ahead page at offset ${offset}", 51, page.size)
             }
+
+            // The existing ORDER BY tuple may not be unique because relationshipId is
+            // not currently part of it. Measure collisions before relying on it as a
+            // keyset cursor. The diagnostic query uses the same active/verified scope.
+            val fromAndWhere = exploreSql.substringAfter("FROM ").substringBefore("ORDER BY")
+            val duplicateOrderGroups = app.db.openHelper.readableDatabase.query(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT 1
+                    FROM $fromAndWhere
+                    GROUP BY sourceAnchor.bookOrder,
+                             CAST(sourceAnchor.chapterLabel AS INTEGER),
+                             CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                             source.sourceKey,
+                             target.sourceKey
+                    HAVING COUNT(*) > 1
+                )
+                """.trimIndent(),
+                emptyArray()
+            ).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            Log.i(
+                "CrossReferencePackTest",
+                "Explore duplicate ordering groups before relationshipId tie-breaker=$duplicateOrderGroups."
+            )
+
+            // Compare a deterministic keyset page with the equivalent stable OFFSET
+            // page at depth 150,051. relationshipId is the final unique tie-breaker.
+            val stableOrder = """
+                ORDER BY sourceAnchor.bookOrder,
+                         CAST(sourceAnchor.chapterLabel AS INTEGER),
+                         CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                         source.sourceKey,
+                         target.sourceKey,
+                         edge.relationshipId
+            """.trimIndent()
+            val stableOffsetPrefix = exploreSql.substringBefore("ORDER BY")
+            val stableDeepStartedAt = SystemClock.elapsedRealtime()
+            val stableDeepIds = app.db.openHelper.readableDatabase.query(
+                stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150000",
+                emptyArray()
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+            val stableDeepElapsedMs = SystemClock.elapsedRealtime() - stableDeepStartedAt
+            assertEquals(51, stableDeepIds.size)
+            val cursorRelationshipId = stableDeepIds[50]
+
+            val cursorTuple = app.db.openHelper.readableDatabase.query(
+                """
+                SELECT sourceAnchor.bookOrder,
+                       CAST(sourceAnchor.chapterLabel AS INTEGER),
+                       CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                       source.sourceKey,
+                       target.sourceKey,
+                       edge.relationshipId
+                FROM $fromAndWhere
+                  AND edge.relationshipId = ?
+                """.trimIndent(),
+                arrayOf(cursorRelationshipId)
+            ).use { cursor ->
+                assertTrue("The deep-page cursor row must resolve", cursor.moveToFirst())
+                listOf(
+                    cursor.getInt(0).toString(),
+                    cursor.getInt(1).toString(),
+                    cursor.getInt(2).toString(),
+                    cursor.getString(3),
+                    cursor.getString(4),
+                    cursor.getString(5)
+                )
+            }
+
+            val keysetSql = stableOffsetPrefix + """
+                AND (
+                    sourceAnchor.bookOrder,
+                    CAST(sourceAnchor.chapterLabel AS INTEGER),
+                    CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                    source.sourceKey,
+                    target.sourceKey,
+                    edge.relationshipId
+                ) > (?, ?, ?, ?, ?, ?)
+            """ + stableOrder + " LIMIT 51"
+            val keysetStartedAt = SystemClock.elapsedRealtime()
+            val keysetIds = app.db.openHelper.readableDatabase.query(
+                keysetSql,
+                cursorTuple.toTypedArray()
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+            val keysetElapsedMs = SystemClock.elapsedRealtime() - keysetStartedAt
+
+            val stableNextOffsetIds = app.db.openHelper.readableDatabase.query(
+                stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051",
+                emptyArray()
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+            assertEquals("Keyset and stable OFFSET pages must return identical ordered identities",
+                stableNextOffsetIds, keysetIds)
+            assertEquals(51, keysetIds.size)
+            Log.i(
+                "CrossReferencePackTest",
+                "Explore stable OFFSET page at 150000 took ${stableDeepElapsedMs}ms; " +
+                    "keyset page after row 150050 took ${keysetElapsedMs}ms; " +
+                    "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
+                    "keyset identity comparison passed."
+            )
             val exploreSample = firstExplorePage.first()
             assertTrue(exploreSample.sourceBookIndex in 0..65)
             assertTrue(exploreSample.targetBookIndex in 0..65)
