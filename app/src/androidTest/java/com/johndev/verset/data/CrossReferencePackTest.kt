@@ -273,34 +273,73 @@ class CrossReferencePackTest {
                     edge.relationshipId
                 ) > (?, ?, ?, ?, ?, ?)
             """ + stableOrder + " LIMIT 51"
-            val keysetStartedAt = SystemClock.elapsedRealtime()
-            val keysetIds = app.db.openHelper.readableDatabase.query(
-                keysetSql,
-                cursorTuple.toTypedArray()
-            ).use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) add(cursor.getString(0))
+            val stableNextOffsetSql = stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051"
+            val keysetQuery = {
+                app.db.openHelper.readableDatabase.query(
+                    keysetSql,
+                    cursorTuple.toTypedArray()
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0))
+                    }
                 }
             }
-            val keysetElapsedMs = SystemClock.elapsedRealtime() - keysetStartedAt
+            val stableNextOffsetQuery = {
+                app.db.openHelper.readableDatabase.query(
+                    stableNextOffsetSql,
+                    emptyArray()
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0))
+                    }
+                }
+            }
 
-            val stableNextOffsetIds = app.db.openHelper.readableDatabase.query(
-                stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051",
-                emptyArray()
-            ).use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) add(cursor.getString(0))
+            // Warm both query paths, then alternate their order to reduce systematic
+            // cache/order bias. Compare identities on every measured iteration.
+            val warmOffsetIds = stableNextOffsetQuery()
+            val warmKeysetIds = keysetQuery()
+            assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
+            assertEquals(51, warmKeysetIds.size)
+
+            val offsetTimings = mutableListOf<Long>()
+            val keysetTimings = mutableListOf<Long>()
+            var stableNextOffsetIds = emptyList<String>()
+            var keysetIds = emptyList<String>()
+            repeat(5) { iteration ->
+                if (iteration % 2 == 0) {
+                    var startedAt = SystemClock.elapsedRealtime()
+                    stableNextOffsetIds = stableNextOffsetQuery()
+                    offsetTimings += SystemClock.elapsedRealtime() - startedAt
+                    startedAt = SystemClock.elapsedRealtime()
+                    keysetIds = keysetQuery()
+                    keysetTimings += SystemClock.elapsedRealtime() - startedAt
+                } else {
+                    var startedAt = SystemClock.elapsedRealtime()
+                    keysetIds = keysetQuery()
+                    keysetTimings += SystemClock.elapsedRealtime() - startedAt
+                    startedAt = SystemClock.elapsedRealtime()
+                    stableNextOffsetIds = stableNextOffsetQuery()
+                    offsetTimings += SystemClock.elapsedRealtime() - startedAt
                 }
+                assertEquals(
+                    "Keyset and stable OFFSET pages must return identical ordered identities",
+                    stableNextOffsetIds,
+                    keysetIds
+                )
+                assertEquals(51, keysetIds.size)
             }
-            assertEquals("Keyset and stable OFFSET pages must return identical ordered identities",
-                stableNextOffsetIds, keysetIds)
-            assertEquals(51, keysetIds.size)
+            fun median(values: List<Long>): Long = values.sorted()[values.size / 2]
+            val offsetMedianMs = median(offsetTimings)
+            val keysetMedianMs = median(keysetTimings)
             Log.i(
                 "CrossReferencePackTest",
-                "Explore stable OFFSET page at 150000 took ${stableDeepElapsedMs}ms; " +
-                    "keyset page after row 150050 took ${keysetElapsedMs}ms; " +
+                "Explore deep-page baseline OFFSET at 150000 took ${stableDeepElapsedMs}ms; " +
+                    "paired 5-run median OFFSET=${offsetMedianMs}ms, " +
+                    "keyset=${keysetMedianMs}ms; raw OFFSET=${offsetTimings}; " +
+                    "raw keyset=${keysetTimings}; " +
                     "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
-                    "keyset identity comparison passed."
+                    "all five ordered identity comparisons passed."
             )
             val exploreSample = firstExplorePage.first()
             assertTrue(exploreSample.sourceBookIndex in 0..65)
