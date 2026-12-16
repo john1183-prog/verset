@@ -140,7 +140,7 @@ class CrossReferencePackTest {
                          CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey
                 LIMIT 51 OFFSET 0
             """.trimIndent()
-            app.db.openHelper.readableDatabase.rawQuery(
+            app.db.openHelper.readableDatabase.query(
                 "EXPLAIN QUERY PLAN $exploreSql",
                 emptyArray()
             ).use { cursor ->
@@ -150,7 +150,7 @@ class CrossReferencePackTest {
                 Log.i("CrossReferencePackTest", "Explore query plan: ${steps.joinToString(" | ")}")
             }
             try {
-                app.db.openHelper.readableDatabase.rawQuery(
+                app.db.openHelper.readableDatabase.query(
                     "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 20",
                     emptyArray()
                 ).use { cursor ->
