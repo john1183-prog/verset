@@ -127,3 +127,44 @@ The import took 110,257 ms; sampled peak Java heap was 47,918,304 bytes (about 4
 Both the deep OFFSET and deep keyset queries still report `USE TEMP B-TREE FOR ORDER BY`. The keyset predicate reduces the measured deep-page work in this fixture, but it **does not eliminate the sort**. Therefore the current evidence supports keyset pagination as a promising deep-page optimization, not as a complete ordering/index optimization.
 
 **Decision remains unchanged:** do not replace the production DAO/API or schema yet. The next experiment should focus on whether a schema/query ordering strategy can reduce the temporary sort while preserving exact stable ordering and provenance joins. Any proposed production keyset API must also preserve existing caller behavior, first-page latency, and deterministic ordering. The current OFFSET path remains the production path until those checks pass. All timing figures are CI emulator measurements, not physical-device guarantees.
+
+
+## Repeated keyset validation and anchor-first join-order experiment — workflow #240
+
+This run tested commit `631513701fd732cd09b7ee537362e6a4e25c9f45` (workflow run ID `49815550032`). APK build, pinned-source verification, and Android emulator instrumentation all passed. The instrumented report records **31 tests, 0 failures, 0 errors, and 0 skipped**.
+
+The cross-reference fixture contained 139,241 nodes and 305,891 edges. Import took 110,431 ms; sampled peak Java heap was 47,983,824 bytes (about 45.8 MiB); sampled peak process PSS was 290,298 KiB (about 283.5 MiB); SQLite occupied 66,080 × 4,096 bytes = 270,663,680 bytes (about 258.1 MiB). These remain emulator-only observations.
+
+### Paired pagination timings
+
+For the 51-row deep page at offset 150,000:
+
+- OFFSET raw timings: `[5408, 5351, 5325, 5360, 5372]` ms; median **5,360 ms**.
+- Keyset raw timings: `[1523, 1453, 1444, 1450, 1442]` ms; median **1,450 ms**.
+- Keyset was about **3.70× faster** in this paired emulator run.
+- All five ordered identity comparisons passed.
+- The old five-column ordering tuple again had **0 duplicate groups** in this fixture.
+
+The result is consistent with the earlier #236 run, but still does not establish physical-device performance or remove the ordering sort.
+
+### Anchor-first forced-index diagnostic
+
+A test-only variant forced SQLite to begin at `passage_anchors`, using the existing `passageAnchorId` and `sourceNodeKey` indexes. It returned exactly the same 51 relationship IDs in exactly the same order as the stable OFFSET query. This establishes result equivalence for the tested deep page.
+
+Its plan was:
+
+```text
+SCAN sourceAnchor USING COVERING INDEX index_passage_anchors_editionId_bookOrder_chapterLabel_startVerseLabel
+SEARCH source USING INDEX index_resource_nodes_passageAnchorId (passageAnchorId=?)
+SEARCH resourceRelease USING INDEX sqlite_autoindex_resource_releases_1 (releaseId=?)
+SEARCH edge USING INDEX index_relationship_edges_sourceNodeKey (sourceNodeKey=?)
+SEARCH target USING INDEX sqlite_autoindex_resource_nodes_1 (nodeKey=?)
+SEARCH provenance USING INDEX sqlite_autoindex_provenance_records_1 (provenanceRecordId=?)
+SEARCH provenanceSource USING INDEX sqlite_autoindex_provenance_sources_1 (sourceId=?)
+SEARCH targetAnchor USING INTEGER PRIMARY KEY (rowid=?)
+USE TEMP B-TREE FOR ORDER BY
+```
+
+The forced anchor-first query took **6,034 ms** for that one deep-page execution. It still requires a temporary B-tree and was slower than both the measured OFFSET median and keyset median in this run. A single diagnostic execution is not a full statistical comparison, but it provides no evidence of benefit.
+
+**Decision:** reject the forced anchor-first join-order approach. Do not use `CROSS JOIN`/forced-index ordering in production. Keep production OFFSET query, DAO, and schema unchanged. Continue investigating a correctly indexed ordering strategy only if a future experiment can demonstrate exact identity equivalence, remove or materially reduce the sort, and improve both first-page and deep-page performance without unacceptable database growth.
