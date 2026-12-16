@@ -84,3 +84,22 @@ This is a substantial background I/O/CPU cost. Do not remove or weaken the conte
 5. Repeat measurements on a physical low-memory Android device before making claims about end-user performance.
 
 **Current decision:** retain the production query, schema, and full integrity verification unchanged until these experiments establish a correct and measurable improvement.
+
+
+## Keyset pagination experiment — workflow #233
+
+The follow-up experiment ran on commit `5a12dedd9dc19f0f09c47054262f9940484a8bfa` (workflow run ID `49773030507`) on the same CI Android emulator configuration. The build, pinned-source verification, and all 31 instrumentation tests passed (0 failures, 0 errors, 0 skipped).
+
+The test compared the current deep OFFSET page with an equivalent keyset page at the same logical position. The keyset cursor uses the ordered tuple of source book, numeric chapter, numeric verse, source key, target key, and `relationshipId` as the final unique tie-breaker.
+
+Observed results for 51 rows per page, including the look-ahead row:
+
+- The original five-run OFFSET measurements were `[3221, 3215, 3194, 3215, 3194]` ms; median **3,215 ms**.
+- The five keyset measurements were `[918, 911, 918, 907, 918]` ms; median **918 ms**.
+- The keyset median was about **71.5% lower** (about **3.5× faster**) in this single emulator run.
+- All five paired result comparisons returned exactly the same ordered relationship IDs.
+- The dataset had **0 duplicate groups** under the old five-column ordering tuple. The extra `relationshipId` remains valuable as a deterministic uniqueness guarantee for future data.
+
+This is a strong signal to continue investigating keyset pagination, but it is still one CI emulator run. It is not a physical-device result or a guarantee of user-perceived improvement. Cache state, emulator scheduling, and the query plan can affect timings. In particular, the earlier OFFSET query plan showed a temporary B-tree for ORDER BY; the experiment has not yet established that keyset pagination removes that sort or reduces its memory cost.
+
+**Decision:** keep the production DAO and schema unchanged for now. Next, capture and compare `EXPLAIN QUERY PLAN` for both first-page and deep-page keyset queries, then test multiple cursor boundaries (including ties and end-of-results) and compare first-page latency. Only then consider adding a cursor-based production DAO/API. Preserve the existing OFFSET path until the replacement is proven equivalent and safe for callers.
