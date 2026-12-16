@@ -1,7 +1,6 @@
 package com.johndev.verset.ui.screens
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,8 +35,8 @@ class CrossReferenceNavigationActionsTest {
             }
         }
 
-        composeRule.onNodeWithText("Open source passage").assertExists().performClick()
-        composeRule.onNodeWithText("Open linked passage").assertExists().performClick()
+        composeRule.onNodeWithText("Open source passage").performClick()
+        composeRule.onNodeWithText("Open linked passage").performClick()
 
         composeRule.runOnIdle {
             assertEquals(
