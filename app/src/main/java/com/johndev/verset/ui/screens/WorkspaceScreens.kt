@@ -77,6 +77,28 @@ import java.util.Calendar
 import java.util.Date
 import kotlin.random.Random
 
+@Composable
+internal fun CrossReferenceNavigationActions(
+    sourceBookIndex: Int,
+    sourceChapter: Int,
+    sourceVerse: Int,
+    targetBookIndex: Int,
+    targetChapter: Int,
+    targetVerse: Int,
+    onOpenPassage: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = { onOpenPassage(sourceBookIndex, sourceChapter, sourceVerse) },
+            modifier = Modifier.align(Alignment.Start)
+        ) { Text("Open source passage") }
+        TextButton(
+            onClick = { onOpenPassage(targetBookIndex, targetChapter, targetVerse) },
+            modifier = Modifier.align(Alignment.End)
+        ) { Text("Open linked passage") }
+    }
+}
+
 private fun localCalendarDayKey(): Long =
     Calendar.getInstance().let { calendar ->
         calendar.get(Calendar.YEAR) * 1_000L + calendar.get(Calendar.DAY_OF_YEAR)
@@ -370,20 +392,15 @@ fun ExploreScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Column(Modifier.fillMaxWidth()) {
-                            TextButton(
-                                onClick = {
-                                    onOpenPassage(link.sourceBookIndex, link.sourceChapter, link.sourceVerse)
-                                },
-                                modifier = Modifier.align(Alignment.Start)
-                            ) { Text("Open source passage") }
-                            TextButton(
-                                onClick = {
-                                    onOpenPassage(link.targetBookIndex, link.targetChapter, link.targetVerse)
-                                },
-                                modifier = Modifier.align(Alignment.End)
-                            ) { Text("Open linked passage") }
-                        }
+                        CrossReferenceNavigationActions(
+                            sourceBookIndex = link.sourceBookIndex,
+                            sourceChapter = link.sourceChapter,
+                            sourceVerse = link.sourceVerse,
+                            targetBookIndex = link.targetBookIndex,
+                            targetChapter = link.targetChapter,
+                            targetVerse = link.targetVerse,
+                            onOpenPassage = onOpenPassage
+                        )
                     }
                 }
             }
