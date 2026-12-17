@@ -362,6 +362,15 @@ interface TagAssignmentDao {
         ORDER BY st.targetKey
     """)
     fun taggedTargetKeysFlow(): Flow<List<String>>
+
+    @Query("""
+        SELECT DISTINCT st.targetKey
+        FROM tag_assignments ta
+        INNER JOIN study_targets st ON st.id = ta.targetId
+        WHERE st.targetKey IN (:targetKeys)
+        ORDER BY st.targetKey
+    """)
+    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>>
 }
 
 @Dao
@@ -835,6 +844,16 @@ interface HighlightDao {
         ORDER BY h.createdAt DESC
     """)
     fun allFlow(): Flow<List<HighlightView>>
+
+    @Query("""
+        SELECT h.highlightId, h.targetId, st.targetKey, st.referenceSnapshot,
+               h.selectedText, h.startOffset, h.endOffset, h.colorHex, h.createdAt, h.updatedAt
+        FROM highlights h
+        INNER JOIN study_targets st ON st.id = h.targetId
+        WHERE st.targetKey IN (:targetKeys)
+        ORDER BY h.createdAt DESC
+    """)
+    fun forTargetsFlow(targetKeys: List<String>): Flow<List<HighlightView>>
 
     @Query("SELECT * FROM highlights WHERE highlightId = :highlightId LIMIT 1")
     suspend fun byId(highlightId: String): HighlightEntity?
