@@ -49,7 +49,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     var showAllVerses by rememberSaveable { mutableStateOf(false) }
     val allEntriesFlow = remember(repository, showAllVerses, selectedTagId) {
         if (showAllVerses && selectedTagId == null) repository.allEntriesFlow()
-        else flowOf(emptyList())
+        else flowOf(emptyList<VerseTagEntry>())
     }
     val allEntries by allEntriesFlow.collectAsState(initial = emptyList())
     val snackbarHostState = remember { SnackbarHostState() }
