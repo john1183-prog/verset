@@ -2,6 +2,7 @@ package com.johndev.verset.ui.screens
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,6 +48,7 @@ class SearchPanelFailureRecoveryTest {
         composeRule.onNodeWithText("1").performClick()
         composeRule.waitForIdle()
         assertEquals(1, attempts)
+        composeRule.onNodeWithText("Couldn't load Genesis 1. Try again.").assertIsDisplayed()
 
         // The first failure must not leave the chapter grid disabled.
         composeRule.onNodeWithText("1").performClick()
