@@ -664,6 +664,7 @@ fun ScriptureSearchScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
     var searchGeneration by remember { mutableStateOf(0) }
+    var retrySearch by remember { mutableStateOf(0) }
     val books by repository.booksFlow().collectAsState(initial = emptyList())
     val referenceMatch = remember(query, books) { parseReference(query, books) }
     val canOpenReference = referenceMatch != null && (
@@ -672,7 +673,7 @@ fun ScriptureSearchScreen(
         )
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, retrySearch) {
         val generation = searchGeneration + 1
         searchGeneration = generation
         val normalized = query.trim()
@@ -745,7 +746,10 @@ fun ScriptureSearchScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             loading -> Text("Searching…", modifier = Modifier.padding(20.dp))
-            error != null -> Text(error!!, modifier = Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
+            error != null -> SearchFailureMessage(
+                message = error!!,
+                onRetry = { retrySearch++ }
+            )
             results.isEmpty() -> Text(
                 if (canOpenReference) "Open the reference above, or search for words."
                 else "No matching passages.",
