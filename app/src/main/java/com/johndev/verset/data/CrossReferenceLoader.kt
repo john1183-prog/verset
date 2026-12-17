@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -667,14 +668,31 @@ object CrossReferenceLoader {
                     "from ${verifiedPayload.byteCount} verified bytes."
             )
         } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                discardUnverifiedRelease(db, manifest.getString("releaseId"))
+            }
             CrossReferenceLoadState.available("Installation was cancelled. Scripture reading is unaffected.")
             throw cancelled
         } catch (error: Exception) {
+            discardUnverifiedRelease(db, manifest.getString("releaseId"))
             CrossReferenceLoadState.failed(
                 error.message ?: "Cross-reference installation failed."
             )
             Log.e(TAG, "Cross-reference resource installation failed", error)
             throw error
+        }
+    }
+
+    /**
+     * Removes only an unverified staging release. A verified release is never
+     * discarded by failure cleanup, preserving the last known-good resource.
+     */
+    private suspend fun discardUnverifiedRelease(db: AppDatabase, releaseId: String) {
+        db.withTransaction {
+            val release = db.resourceDao().releaseById(releaseId)
+            if (release != null && !release.isVerified) {
+                db.resourceDao().deleteRelease(releaseId)
+            }
         }
     }
 
