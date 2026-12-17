@@ -102,6 +102,13 @@ class StudyRepository(private val db: AppDatabase) {
         db.entryDao().entriesForTarget(targetKey)
     fun taggedTargetKeysFlow(): Flow<List<String>> =
         db.tagAssignmentDao().taggedTargetKeysFlow()
+    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>>> =
+        if (targetKeys.isEmpty()) flowOf(emptyList())
+        else db.tagAssignmentDao().taggedTargetKeysForTargetsFlow(targetKeys)
+
+    fun highlightsForTargetsFlow(targetKeys: List<String>): Flow<List<HighlightView>> =
+        if (targetKeys.isEmpty()) flowOf(emptyList())
+        else db.highlightDao().forTargetsFlow(targetKeys)
 
     suspend fun getOrCreateTag(name: String, colorHex: String = "#4A6FA5"): Tag {
         val displayName = normalizeTagDisplayName(name)
