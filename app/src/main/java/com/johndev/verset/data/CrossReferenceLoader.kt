@@ -794,7 +794,8 @@ object CrossReferenceLoader {
         try {
             connection.connectTimeout = 20_000
             connection.readTimeout = 180_000
-            // Do not follow redirects: the pinned host is the only approved network destination.\n            connection.instanceFollowRedirects = false
+            // Do not follow redirects: the pinned host is the only approved network destination.
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "VerseWeb-Android")
             connection.setRequestProperty("Accept-Encoding", "identity")
             require(connection.responseCode == HttpURLConnection.HTTP_OK) {
