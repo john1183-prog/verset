@@ -17,11 +17,41 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
+
+/**
+ * Copies a payload without ever writing more than its manifest-declared size.
+ * The exact-size check also rejects truncated responses before a staged file is accepted.
+ */
+internal fun copyCrossReferencePayloadWithinSize(
+    input: InputStream,
+    output: OutputStream,
+    expectedBytes: Long
+): Long {
+    require(expectedBytes >= 0) { "The expected payload size cannot be negative." }
+    var copiedBytes = 0L
+    val buffer = ByteArray(32 * 1024)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        if (count == 0) continue
+        require(copiedBytes <= expectedBytes - count.toLong()) {
+            "The cross-reference download exceeded its expected size."
+        }
+        output.write(buffer, 0, count)
+        copiedBytes += count
+    }
+    require(copiedBytes == expectedBytes) {
+        "The cross-reference download was incomplete."
+    }
+    return copiedBytes
+}
 
 /** Restricts resource downloads to the pinned GitHub raw-content origin. */
 internal fun isApprovedCrossReferencePayloadUrl(url: URL): Boolean =
@@ -810,16 +840,8 @@ object CrossReferenceLoader {
 
             connection.inputStream.use { input ->
                 destination.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(32 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                    }
+                    copyCrossReferencePayloadWithinSize(input, output, expectedBytes)
                 }
-            }
-            require(destination.length() == expectedBytes) {
-                "The cross-reference download was incomplete."
             }
             return destination
         } catch (error: Exception) {
