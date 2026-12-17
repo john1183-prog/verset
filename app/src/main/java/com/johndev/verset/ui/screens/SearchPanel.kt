@@ -58,6 +58,7 @@ fun SearchPanel(
     searchResults: List<Verse>,
     referenceMatch: ReferenceMatch?,
     onNavigate: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit,
+    onRetrySearch: () -> Unit = {},
     loadVerses: (suspend (bookIndex: Int, chapter: Int) -> List<Verse>)? = null,
     searchTotalCount: Int = 0,
     searchCorrections: Map<String, String> = emptyMap(),
@@ -196,6 +197,12 @@ fun SearchPanel(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.error
                             )
+                            TextButton(
+                                onClick = onRetrySearch,
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                            ) {
+                                Text("Retry search")
+                            }
                         } else {
                             Text(
                                 if (searchLoading) "Searching…"

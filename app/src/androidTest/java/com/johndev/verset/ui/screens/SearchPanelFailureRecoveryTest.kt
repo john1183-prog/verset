@@ -74,4 +74,31 @@ class SearchPanelFailureRecoveryTest {
         composeRule.onNodeWithText("1").performClick()
         assertEquals(Triple(0, 1, 1), openedPassage)
     }
+    @Test
+    fun failedScriptureSearchExposesRetryAction() {
+        var retryCount = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                SearchPanel(
+                    query = "beginning",
+                    books = emptyList(),
+                    searchResults = emptyList(),
+                    referenceMatch = null,
+                    onNavigate = { _, _, _ -> },
+                    onRetrySearch = { retryCount++ },
+                    searchError = "The local search index is unavailable."
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("The local search index is unavailable.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Retry search")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(1, retryCount)
+    }
+
 }

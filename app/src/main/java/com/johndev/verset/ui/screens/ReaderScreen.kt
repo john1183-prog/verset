@@ -198,8 +198,9 @@ fun ReaderScreen(
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var readerSearchGeneration by remember { mutableStateOf(0) }
+    var readerSearchRetry by rememberSaveable { mutableStateOf(0) }
 
-    LaunchedEffect(debouncedQuery, searchThisBookOnly, bookIndex) {
+    LaunchedEffect(debouncedQuery, searchThisBookOnly, bookIndex, readerSearchRetry) {
         val generation = readerSearchGeneration + 1
         readerSearchGeneration = generation
         val trimmed = debouncedQuery.trim()
@@ -546,6 +547,7 @@ fun ReaderScreen(
                 searchCorrections = searchCorrections,
                 searchLoading = searchLoading,
                 searchError = searchError,
+                onRetrySearch = { readerSearchRetry++ },
                 referenceMatch = referenceMatch,
                 onNavigate = { bIdx, ch, verseNum ->
                     goToChapter(bIdx, ch)
