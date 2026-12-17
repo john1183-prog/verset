@@ -61,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -186,9 +187,20 @@ fun ReaderScreen(
         remember(bookIndex, chapter) { repository.chapterFlow(bookIndex, chapter) }
     }
     val verses by versesFlow.collectAsState(initial = emptyList())
-    val taggedTargetKeys by studyRepository.taggedTargetKeysFlow().collectAsState(initial = emptyList())
+    // Reader decorations are scoped to the currently loaded chapter/book rather
+    // than materializing every saved tag and highlight in the user's library.
+    val visiblePassageKeys = remember(verses) { verses.map { it.passageKey }.distinct() }
+    val visibleTaggedKeysFlow = remember(visiblePassageKeys) {
+        if (visiblePassageKeys.isEmpty()) flowOf(emptyList())
+        else studyRepository.taggedTargetKeysForTargetsFlow(visiblePassageKeys)
+    }
+    val taggedTargetKeys by visibleTaggedKeysFlow.collectAsState(initial = emptyList())
     val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
-    val highlights by studyRepository.highlightsFlow().collectAsState(initial = emptyList())
+    val visibleHighlightsFlow = remember(visiblePassageKeys) {
+        if (visiblePassageKeys.isEmpty()) flowOf(emptyList())
+        else studyRepository.highlightsForTargetsFlow(visiblePassageKeys)
+    }
+    val highlights by visibleHighlightsFlow.collectAsState(initial = emptyList())
     val highlightsByTarget = remember(highlights) { highlights.groupBy { it.targetKey } }
     val currentBook = books.find { it.bookIndex == bookIndex }
 
