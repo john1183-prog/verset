@@ -1019,7 +1019,7 @@ class StudyRepositoryTest {
                 repository.saveTagAssignment(it, tag.id)
             }
             repository.addHighlight(john316, "so loved", 8, 16)
-            repository.addHighlight(john317, "sent not", 4, 12)
+            repository.addHighlight(john317, "sent not", 8, 16)
             repository.addHighlight(john41, "Jesus therefore", 0, 15)
             repository.addHighlight(acts11, "The former treatise", 0, 19)
             repository.addHighlight(surfaceWord, "love")
