@@ -1054,11 +1054,39 @@ class StudyRepositoryTest {
                 referenceSnapshot = "John 3:18",
                 startVerseLabel = "18"
             )
+            val tagUpdates = Channel<List<String>>(capacity = 2)
+            val tagCollector = launch {
+                repository.taggedTargetKeysInReaderScopeFlow(42, 3).take(2).collect {
+                    tagUpdates.send(it)
+                }
+            }
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey),
+                withTimeout(5_000L) { tagUpdates.receive() }
+            )
             repository.saveTagAssignment(john318, tag.id)
             assertEquals(
                 listOf(john316.targetKey, john317.targetKey, john318.targetKey),
-                repository.taggedTargetKeysInReaderScopeFlow(42, 3).first()
+                withTimeout(5_000L) { tagUpdates.receive() }
             )
+            tagCollector.join()
+
+            val highlightUpdates = Channel<List<String>>(capacity = 2)
+            val highlightCollector = launch {
+                repository.highlightsInReaderScopeFlow(42, 3).take(2).collect {
+                    highlightUpdates.send(it.map { highlight -> highlight.targetKey }.sorted())
+                }
+            }
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey),
+                withTimeout(5_000L) { highlightUpdates.receive() }
+            )
+            repository.addHighlight(john318, "God sent", 0, 9)
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey, john318.targetKey),
+                withTimeout(5_000L) { highlightUpdates.receive() }
+            )
+            highlightCollector.join()
         } finally {
             database.close()
         }
