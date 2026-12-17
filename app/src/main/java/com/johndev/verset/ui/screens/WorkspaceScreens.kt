@@ -844,11 +844,22 @@ fun LibraryScreen(
     onOpenBookmark: (reference: String, surfaceWord: String?) -> Unit,
     onOpenChapter: (bookIndex: Int, chapter: Int) -> Unit
 ) {
-    val bookmarks by repository.bookmarksFlow().collectAsState(initial = emptyList())
-    val highlights by repository.highlightsFlow().collectAsState(initial = emptyList())
-    val collections by repository.collectionsFlow().collectAsState(initial = emptyList())
-    val scope = rememberCoroutineScope()
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    // Only observe the active library tab. These collections can grow over time,
+    // and loading all three on every tab visit wastes memory and query work.
+    val bookmarksFlow = remember(selectedTab) {
+        if (selectedTab == 0) repository.bookmarksFlow() else flowOf(emptyList())
+    }
+    val bookmarks by bookmarksFlow.collectAsState(initial = emptyList())
+    val highlightsFlow = remember(selectedTab) {
+        if (selectedTab == 1) repository.highlightsFlow() else flowOf(emptyList())
+    }
+    val highlights by highlightsFlow.collectAsState(initial = emptyList())
+    val collectionsFlow = remember(selectedTab) {
+        if (selectedTab == 2) repository.collectionsFlow() else flowOf(emptyList())
+    }
+    val collections by collectionsFlow.collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
     var showCreateCollection by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
     var collectionDescription by remember { mutableStateOf("") }
@@ -856,8 +867,12 @@ fun LibraryScreen(
     var pendingDeleteCollectionId by remember { mutableStateOf<String?>(null) }
     var collectionDialogError by remember { mutableStateOf<String?>(null) }
     var selectedCollectionId by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedCollectionItemsFlow = remember(selectedCollectionId) {
-        selectedCollectionId?.let { repository.collectionItemsFlow(it) } ?: flowOf(emptyList<CollectionItemView>())
+    val selectedCollectionItemsFlow = remember(selectedTab, selectedCollectionId) {
+        if (selectedTab == 2 && selectedCollectionId != null) {
+            repository.collectionItemsFlow(selectedCollectionId!!)
+        } else {
+            flowOf(emptyList<CollectionItemView>())
+        }
     }
     val selectedCollectionItems by selectedCollectionItemsFlow.collectAsState(initial = emptyList())
 
