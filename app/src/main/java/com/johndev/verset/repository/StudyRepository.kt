@@ -3,6 +3,7 @@ package com.johndev.verset.repository
 import androidx.room.withTransaction
 import com.johndev.verset.data.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.util.Locale
 import java.util.UUID
 
@@ -102,7 +103,7 @@ class StudyRepository(private val db: AppDatabase) {
         db.entryDao().entriesForTarget(targetKey)
     fun taggedTargetKeysFlow(): Flow<List<String>> =
         db.tagAssignmentDao().taggedTargetKeysFlow()
-    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>>> =
+    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>> =
         if (targetKeys.isEmpty()) flowOf(emptyList())
         else db.tagAssignmentDao().taggedTargetKeysForTargetsFlow(targetKeys)
 
