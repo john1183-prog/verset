@@ -187,8 +187,8 @@ fun ReaderScreen(
     }
     val verses by versesFlow.collectAsState(initial = emptyList())
     // Reader decorations are scoped to the current chapter/book rather than
-    // materializing every saved tag and highlight in the user's library. Using
-    // indexed snapshot fields also avoids SQLite's bind-variable limit on Psalms.
+    // materializing every saved tag and highlight in the user's library. Filtering
+    // by snapshot metadata also avoids huge bind lists on books like Psalms.
     val readerChapterScope = if (continuousReading) null else chapter
     val taggedTargetKeys by remember(bookIndex, readerChapterScope) {
         studyRepository.taggedTargetKeysInReaderScopeFlow(bookIndex, readerChapterScope)
