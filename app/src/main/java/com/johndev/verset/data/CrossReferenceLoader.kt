@@ -22,6 +22,14 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
+
+/** Restricts resource downloads to the pinned GitHub raw-content origin. */
+internal fun isApprovedCrossReferencePayloadUrl(url: URL): Boolean =
+    url.protocol.equals("https", ignoreCase = true) &&
+        url.host.equals("raw.githubusercontent.com", ignoreCase = true) &&
+        (url.port == -1 || url.port == 443) &&
+        url.userInfo == null
+
 enum class CrossReferencePackPhase {
     AVAILABLE,
     DOWNLOADING,
@@ -773,7 +781,7 @@ object CrossReferenceLoader {
         CrossReferenceLoadState.downloading()
         val expectedBytes = source.getLong("dataFileSizeBytes")
         val url = URL(source.getString("rawDataUrl"))
-        require(url.protocol == "https" && url.host == "raw.githubusercontent.com") {
+        require(isApprovedCrossReferencePayloadUrl(url)) {
             "The cross-reference payload URL is not an approved HTTPS source."
         }
         val connection = url.openConnection() as HttpURLConnection
@@ -786,7 +794,7 @@ object CrossReferenceLoader {
         try {
             connection.connectTimeout = 20_000
             connection.readTimeout = 180_000
-            connection.instanceFollowRedirects = true
+            // Do not follow redirects: the pinned host is the only approved network destination.\n            connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "VerseWeb-Android")
             connection.setRequestProperty("Accept-Encoding", "identity")
             require(connection.responseCode == HttpURLConnection.HTTP_OK) {
