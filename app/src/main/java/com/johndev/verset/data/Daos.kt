@@ -1123,7 +1123,7 @@ interface ResourceGraphDao {
           AND edge.relationshipType = 'cross_reference'
           AND resourceRelease.isActive = 1
           AND resourceRelease.isVerified = 1
-        ORDER BY source.sourceKey ASC, target.sourceKey ASC
+        ORDER BY source.sourceKey ASC, target.sourceKey ASC, edge.relationshipId ASC
     """)
     fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>>
 
@@ -1162,7 +1162,8 @@ interface ResourceGraphDao {
           AND resourceRelease.isActive = 1
           AND resourceRelease.isVerified = 1
         ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
-                 CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey
+                 CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey,
+                 edge.relationshipId
         LIMIT :limit OFFSET :offset
     """)
     suspend fun exploreCrossReferencePage(limit: Int, offset: Int): List<ExploreCrossReferenceView>
