@@ -61,7 +61,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -187,20 +186,17 @@ fun ReaderScreen(
         remember(bookIndex, chapter) { repository.chapterFlow(bookIndex, chapter) }
     }
     val verses by versesFlow.collectAsState(initial = emptyList())
-    // Reader decorations are scoped to the currently loaded chapter/book rather
-    // than materializing every saved tag and highlight in the user's library.
-    val visiblePassageKeys = remember(verses) { verses.map { it.passageKey }.distinct() }
-    val visibleTaggedKeysFlow = remember(visiblePassageKeys) {
-        if (visiblePassageKeys.isEmpty()) flowOf(emptyList())
-        else studyRepository.taggedTargetKeysForTargetsFlow(visiblePassageKeys)
-    }
-    val taggedTargetKeys by visibleTaggedKeysFlow.collectAsState(initial = emptyList())
+    // Reader decorations are scoped to the current chapter/book rather than
+    // materializing every saved tag and highlight in the user's library. Using
+    // indexed snapshot fields also avoids SQLite's bind-variable limit on Psalms.
+    val readerChapterScope = if (continuousReading) null else chapter
+    val taggedTargetKeys by remember(bookIndex, readerChapterScope) {
+        studyRepository.taggedTargetKeysInReaderScopeFlow(bookIndex, readerChapterScope)
+    }.collectAsState(initial = emptyList())
     val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
-    val visibleHighlightsFlow = remember(visiblePassageKeys) {
-        if (visiblePassageKeys.isEmpty()) flowOf(emptyList())
-        else studyRepository.highlightsForTargetsFlow(visiblePassageKeys)
-    }
-    val highlights by visibleHighlightsFlow.collectAsState(initial = emptyList())
+    val highlights by remember(bookIndex, readerChapterScope) {
+        studyRepository.highlightsInReaderScopeFlow(bookIndex, readerChapterScope)
+    }.collectAsState(initial = emptyList())
     val highlightsByTarget = remember(highlights) { highlights.groupBy { it.targetKey } }
     val currentBook = books.find { it.bookIndex == bookIndex }
 
