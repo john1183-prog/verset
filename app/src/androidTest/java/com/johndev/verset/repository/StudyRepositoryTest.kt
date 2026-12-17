@@ -1081,7 +1081,7 @@ class StudyRepositoryTest {
                 listOf(john316.targetKey, john317.targetKey),
                 withTimeout(5_000L) { highlightUpdates.receive() }
             )
-            repository.addHighlight(john318, "God sent", 0, 9)
+            repository.addHighlight(john318, "For God", 0, 7)
             assertEquals(
                 listOf(john316.targetKey, john317.targetKey, john318.targetKey),
                 withTimeout(5_000L) { highlightUpdates.receive() }
