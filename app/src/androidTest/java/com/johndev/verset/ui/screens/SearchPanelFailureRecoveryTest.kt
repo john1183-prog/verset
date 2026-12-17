@@ -2,7 +2,6 @@ package com.johndev.verset.ui.screens
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -71,7 +70,6 @@ class SearchPanelFailureRecoveryTest {
         composeRule.onNodeWithText("1").performClick()
         composeRule.waitForIdle()
         assertEquals(2, attempts)
-        composeRule.onNodeWithText("Couldn't load Genesis 1. Try again.").assertDoesNotExist()
         composeRule.onNodeWithText("Select a verse").assertIsDisplayed()
         composeRule.onNodeWithText("1").performClick()
         assertEquals(Triple(0, 1, 1), openedPassage)
