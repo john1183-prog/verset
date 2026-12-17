@@ -14,6 +14,52 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ResourceReleaseRecoveryTest {
     @Test
+    fun failedInstallCleanupPreservesVerifiedRelease() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val resourceId = "test.resource.cleanup"
+            val dao = database.resourceDao()
+            dao.insertResource(
+                ResourceEntity(
+                    resourceId = resourceId,
+                    resourceType = "cross_reference",
+                    name = "Cleanup test resource"
+                )
+            )
+            dao.insertRelease(
+                ResourceReleaseEntity(
+                    releaseId = "test.release.failed",
+                    resourceId = resourceId,
+                    version = "failed",
+                    installedAt = 1L,
+                    isVerified = false,
+                    isActive = false
+                )
+            )
+            dao.insertRelease(
+                ResourceReleaseEntity(
+                    releaseId = "test.release.known-good",
+                    resourceId = resourceId,
+                    version = "known-good",
+                    installedAt = 2L,
+                    isVerified = true,
+                    isActive = true
+                )
+            )
+
+            CrossReferenceLoader.discardUnverifiedRelease(database, "test.release.failed")
+
+            assertNull(dao.releaseById("test.release.failed"))
+            assertNotNull(dao.releaseById("test.release.known-good"))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun cleanupRemovesOnlyUnverifiedStagingReleases() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
