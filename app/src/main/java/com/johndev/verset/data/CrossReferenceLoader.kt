@@ -462,6 +462,7 @@ object CrossReferenceLoader {
             )
 
             val existingRelease = db.resourceDao().releaseById(releaseId)
+            requireReplaceableStagingRelease(existingRelease)
             db.withTransaction {
                 if (existingRelease != null) {
                     db.resourceDao().deleteRelease(releaseId)
@@ -688,6 +689,17 @@ object CrossReferenceLoader {
             )
             Log.e(TAG, "Cross-reference resource installation failed", error)
             throw error
+        }
+    }
+
+    /**
+     * A retry may replace an abandoned staging release, but must never delete a
+     * verified release just because its stored graph failed an integrity check.
+     * Removing a verified resource remains an explicit user action.
+     */
+    internal fun requireReplaceableStagingRelease(existingRelease: ResourceReleaseEntity?) {
+        check(existingRelease == null || !existingRelease.isVerified) {
+            "A verified release with this identity already exists. Remove the resource before reinstalling it."
         }
     }
 
