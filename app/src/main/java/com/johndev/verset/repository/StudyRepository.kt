@@ -3,7 +3,6 @@ package com.johndev.verset.repository
 import androidx.room.withTransaction
 import com.johndev.verset.data.*
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import java.util.Locale
 import java.util.UUID
 
@@ -103,13 +102,11 @@ class StudyRepository(private val db: AppDatabase) {
         db.entryDao().entriesForTarget(targetKey)
     fun taggedTargetKeysFlow(): Flow<List<String>> =
         db.tagAssignmentDao().taggedTargetKeysFlow()
-    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>> =
-        if (targetKeys.isEmpty()) flowOf(emptyList())
-        else db.tagAssignmentDao().taggedTargetKeysForTargetsFlow(targetKeys)
+    fun taggedTargetKeysInReaderScopeFlow(bookIndex: Int, chapter: Int?): Flow<List<String>> =
+        db.tagAssignmentDao().taggedTargetKeysInReaderScopeFlow(bookIndex, chapter)
 
-    fun highlightsForTargetsFlow(targetKeys: List<String>): Flow<List<HighlightView>> =
-        if (targetKeys.isEmpty()) flowOf(emptyList())
-        else db.highlightDao().forTargetsFlow(targetKeys)
+    fun highlightsInReaderScopeFlow(bookIndex: Int, chapter: Int?): Flow<List<HighlightView>> =
+        db.highlightDao().inReaderScopeFlow(bookIndex, chapter)
 
     suspend fun getOrCreateTag(name: String, colorHex: String = "#4A6FA5"): Tag {
         val displayName = normalizeTagDisplayName(name)
