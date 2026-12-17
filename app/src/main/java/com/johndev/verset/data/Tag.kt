@@ -28,3 +28,15 @@ data class VerseTagEntry(
     val remoteId: String? = null,
     val dirty: Boolean = true
 )
+
+/** Table markers used to make the daily-verse flow react to source and note changes. */
+data class DailyVerseInvalidation(
+    val assignmentId: Long?,
+    val targetId: Long?,
+    val tagId: Long?,
+    val noteId: String?,
+    val noteTargetId: String?
+)
+
+/** A completed daily-verse query; a null entry means no eligible tagged passage exists. */
+data class DailyVerseSelection(val entry: VerseTagEntry?)

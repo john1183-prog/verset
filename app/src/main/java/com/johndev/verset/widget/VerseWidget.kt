@@ -13,8 +13,7 @@ import androidx.glance.text.*
 import androidx.glance.unit.ColorProvider
 import com.johndev.verset.MainActivity
 import com.johndev.verset.data.AppDatabase
-import com.johndev.verset.data.VerseTagEntry
-import kotlinx.coroutines.flow.firstOrNull
+import androidx.room.withTransaction
 import kotlin.random.Random
 
 class VerseWidget : GlanceAppWidget() {
@@ -25,10 +24,11 @@ class VerseWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = AppDatabase.get(context)
-        val entries: List<VerseTagEntry> = db.entryDao().allEntriesFlow().firstOrNull() ?: emptyList()
         val todayKey = System.currentTimeMillis() / 86_400_000L
-        val picked: VerseTagEntry? = if (entries.isEmpty()) null
-                                     else entries[Random(todayKey).nextInt(entries.size)]
+        val picked = db.withTransaction {
+            val count = db.entryDao().eligibleDailyVerseCount()
+            if (count <= 0) null else db.entryDao().dailyVerseEntryAt(Random(todayKey).nextInt(count))
+        }
 
         provideContent {
             Column(

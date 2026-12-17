@@ -64,7 +64,6 @@ import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.ExploreCrossReferenceView
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.data.ReadingHistoryEntry
-import com.johndev.verset.data.VerseTagEntry
 import com.johndev.verset.repository.BibleRepository
 import com.johndev.verset.repository.StudyRepository
 import com.johndev.verset.repository.StudyTargetInput
@@ -75,7 +74,6 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
-import kotlin.random.Random
 
 @Composable
 internal fun CrossReferenceNavigationActions(
@@ -110,7 +108,6 @@ fun ExploreScreen(
     onOpenPassage: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
     val books by repository.booksFlow().collectAsState(initial = emptyList())
-    val entries by repository.allEntriesFlow().collectAsState(initial = emptyList())
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
     val history by repository.historyFlow().collectAsState(initial = emptyList())
     var shuffleSeed by rememberSaveable { mutableStateOf(0) }
@@ -179,25 +176,12 @@ fun ExploreScreen(
             todayKey = localCalendarDayKey()
         }
     }
-    // Tags may eventually be attached to words, topics and other study
-    // targets. The devotional picker must only consider complete Scripture
-    // passage projections.
-    val verseEntries = remember(entries) {
-        entries.filter {
-            it.book.isNotBlank() &&
-                it.chapter > 0 &&
-                it.verse > 0 &&
-                it.verseText.isNotBlank()
-        }
+    val selectionSeed = if (shuffleSeed == 0) todayKey else todayKey * 1_000L + shuffleSeed
+    val dailySelectionFlow = remember(repository, selectionSeed) {
+        repository.dailyVerseEntryFlow(selectionSeed)
     }
-    val picked: VerseTagEntry? = remember(verseEntries, shuffleSeed, todayKey) {
-        if (verseEntries.isEmpty()) {
-            null
-        } else {
-            val seed = if (shuffleSeed == 0) todayKey else todayKey * 1_000L + shuffleSeed
-            verseEntries[Random(seed).nextInt(verseEntries.size)]
-        }
-    }
+    val dailySelection by dailySelectionFlow.collectAsState(initial = null)
+    val picked = dailySelection?.entry
     val pickedTagName = picked?.let { entry -> tags.firstOrNull { it.id == entry.tagId }?.name }
     // Navigation must resolve from the stable descriptive snapshot, never
     // reconstruct a book index from the retired numeric verse-ID convention.
@@ -441,7 +425,9 @@ fun ExploreScreen(
             )
         }
         item {
-            if (picked == null) {
+            if (dailySelection == null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (picked == null) {
                 Card(Modifier.fillMaxWidth()) {
                     Text(
                         "Nothing saved yet. Tag a verse in Read and it will appear here.",

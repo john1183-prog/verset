@@ -3,8 +3,10 @@ package com.johndev.verset.repository
 import androidx.room.withTransaction
 import com.johndev.verset.data.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
+import kotlin.random.Random
 
 data class SearchResult(
     val verses: List<Verse>,
@@ -44,6 +46,16 @@ class BibleRepository(private val db: AppDatabase) {
     fun entriesForVerse(verseId: Long): Flow<List<VerseTagEntry>> = db.entryDao().entriesForVerse(verseId)
     fun taggedVerseIds(): Flow<List<Long>> = db.entryDao().taggedVerseIds()
     fun allEntriesFlow(): Flow<List<VerseTagEntry>> = db.entryDao().allEntriesFlow()
+    fun dailyVerseEntryFlow(seed: Long): Flow<DailyVerseSelection> =
+        db.entryDao().dailyVerseInvalidationFlow().map {
+            DailyVerseSelection(
+                db.withTransaction {
+                    val count = db.entryDao().eligibleDailyVerseCount()
+                    if (count <= 0) null
+                    else db.entryDao().dailyVerseEntryAt(Random(seed).nextInt(count))
+                }
+            )
+        }
 
     fun historyFlow(): Flow<List<ReadingHistoryEntry>> = db.historyDao().recentFlow()
 

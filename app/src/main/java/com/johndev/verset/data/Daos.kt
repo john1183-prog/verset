@@ -383,6 +383,65 @@ interface VerseTagEntryDao {
     """)
     fun allEntriesFlow(): Flow<List<VerseTagEntry>>
 
+    /**
+     * A cheap invalidation signal. The scalar subqueries touch every table used by
+     * the daily-verse projection but stop after the first row in each table.
+     */
+    @Query("""
+        SELECT
+            (SELECT id FROM tag_assignments LIMIT 1) AS assignmentId,
+            (SELECT id FROM study_targets LIMIT 1) AS targetId,
+            (SELECT id FROM tags LIMIT 1) AS tagId,
+            (SELECT noteId FROM study_notes LIMIT 1) AS noteId,
+            (SELECT noteId FROM note_targets LIMIT 1) AS noteTargetId
+    """)
+    fun dailyVerseInvalidationFlow(): Flow<DailyVerseInvalidation>
+
+    @Query("""
+        SELECT COUNT(*)
+        FROM tag_assignments ta
+        INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId
+        WHERE st.targetType = 'passage'
+          AND TRIM(COALESCE(st.bookNameSnapshot, '')) <> ''
+          AND CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) > 0
+          AND CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) > 0
+          AND TRIM(COALESCE(st.textSnapshot, '')) <> ''
+    """)
+    suspend fun eligibleDailyVerseCount(): Int
+
+    @Query("""
+        SELECT ta.id AS id,
+               COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000
+                   + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000
+                   + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId,
+               COALESCE(st.bookNameSnapshot, '') AS book,
+               CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,
+               CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) AS verse,
+               COALESCE(st.textSnapshot, '') AS verseText,
+               t.id AS tagId,
+               COALESCE((SELECT sn.body FROM note_targets nt
+                         INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id ORDER BY sn.updatedAt DESC LIMIT 1), '') AS note,
+               ta.createdAt AS createdAt,
+               COALESCE((SELECT MAX(sn.updatedAt) FROM note_targets nt
+                         INNER JOIN study_notes sn ON sn.noteId = nt.noteId
+                         WHERE nt.targetId = st.id), ta.createdAt) AS updatedAt,
+               NULL AS remoteId, 0 AS dirty
+        FROM tag_assignments ta
+        INNER JOIN study_targets st ON st.id = ta.targetId
+        INNER JOIN tags t ON t.id = ta.tagId
+        WHERE st.targetType = 'passage'
+          AND TRIM(COALESCE(st.bookNameSnapshot, '')) <> ''
+          AND CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) > 0
+          AND CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER) > 0
+          AND TRIM(COALESCE(st.textSnapshot, '')) <> ''
+        ORDER BY ta.id ASC
+        LIMIT 1 OFFSET :offset
+    """)
+    suspend fun dailyVerseEntryAt(offset: Int): VerseTagEntry?
+
+
     @Query("""
         SELECT ta.id AS id, COALESCE(st.legacyReferenceId, st.bookIndexSnapshot * 1000000 + CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) * 1000 + CAST(COALESCE(st.startVerseLabel, '0') AS INTEGER), 0) AS verseId, COALESCE(st.bookNameSnapshot, '') AS book,
                CAST(COALESCE(st.chapterLabel, '0') AS INTEGER) AS chapter,

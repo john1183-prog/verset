@@ -4,8 +4,14 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.johndev.verset.data.AppDatabase
+import com.johndev.verset.data.DailyVerseSelection
 import com.johndev.verset.data.Verse
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -626,6 +632,91 @@ class StudyRepositoryTest {
         }
     }
 
+
+    @Test
+    fun dailyVerseSelectionOnlyUsesCompletePassagesAndKeepsAssignmentWeighting() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val studyRepository = StudyRepository(database)
+            val bibleRepository = BibleRepository(database)
+            val passage = StudyTargetInput(
+                targetKey = "daily:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world",
+                bookIndexSnapshot = 42,
+                bookNameSnapshot = "John",
+                chapterLabel = "3",
+                startVerseLabel = "16"
+            )
+            val wordWithPassageLikeMetadata = StudyTargetInput(
+                targetKey = "daily-word:John:3:16",
+                targetType = "surface_word",
+                referenceSnapshot = "John 3:16 · word",
+                textSnapshot = "loved",
+                bookIndexSnapshot = 42,
+                bookNameSnapshot = "John",
+                chapterLabel = "3",
+                startVerseLabel = "16"
+            )
+            val incompletePassage = StudyTargetInput(
+                targetKey = "daily-incomplete:John:3:17",
+                targetType = "passage",
+                referenceSnapshot = "John 3:17",
+                textSnapshot = "",
+                bookIndexSnapshot = 42,
+                bookNameSnapshot = "John",
+                chapterLabel = "3",
+                startVerseLabel = "17"
+            )
+            val firstTag = studyRepository.getOrCreateTag("Daily first")
+            val secondTag = studyRepository.getOrCreateTag("Daily second")
+            val wordTag = studyRepository.getOrCreateTag("Word target")
+            val incompleteTag = studyRepository.getOrCreateTag("Incomplete passage")
+
+            studyRepository.saveTagAssignment(passage, firstTag.id, "Keep this note.")
+            studyRepository.saveTagAssignment(passage, secondTag.id)
+            studyRepository.saveTagAssignment(wordWithPassageLikeMetadata, wordTag.id)
+            studyRepository.saveTagAssignment(incompletePassage, incompleteTag.id)
+            assertEquals(2, database.entryDao().eligibleDailyVerseCount())
+
+            repeat(20) { seed ->
+                val selected = bibleRepository.dailyVerseEntryFlow(seed.toLong() + 1L).first().entry
+                assertNotNull("A complete tagged passage should be selectable", selected)
+                requireNotNull(selected)
+                assertEquals("John", selected.book)
+                assertEquals(3, selected.chapter)
+                assertEquals(16, selected.verse)
+                assertTrue(selected.tagId == firstTag.id || selected.tagId == secondTag.id)
+                assertEquals("Keep this note.", selected.note)
+            }
+
+            val targetId = requireNotNull(database.studyTargetDao().byKey(passage.targetKey)).id
+            val savedNote = requireNotNull(database.studyNoteDao().latestForTarget(targetId))
+            val updates = Channel<DailyVerseSelection>(capacity = 2)
+            val collector = launch {
+                bibleRepository.dailyVerseEntryFlow(73L).take(2).collect { updates.send(it) }
+            }
+            val initial = withTimeout(5_000L) { updates.receive() }
+            assertEquals("Keep this note.", initial.entry?.note)
+
+            database.studyNoteDao().update(
+                savedNote.copy(body = "Updated daily note.", updatedAt = savedNote.updatedAt + 1L)
+            )
+            val refreshed = withTimeout(5_000L) { updates.receive() }
+            assertEquals("Updated daily note.", refreshed.entry?.note)
+            collector.join()
+
+            val savedTarget = requireNotNull(database.studyTargetDao().byKey(passage.targetKey))
+            database.studyTargetDao().update(savedTarget.copy(targetType = "topic"))
+            assertEquals(null, bibleRepository.dailyVerseEntryFlow(73L).first().entry)
+        } finally {
+            database.close()
+        }
+    }
 
     @Test
     fun deletingLastOwnerReclaimsTargetsButPreservesSharedTargets() = runBlocking {
