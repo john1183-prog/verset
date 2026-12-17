@@ -669,12 +669,20 @@ object CrossReferenceLoader {
             )
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                discardUnverifiedRelease(db, manifest.getString("releaseId"))
+                runCatching {
+                    discardUnverifiedRelease(db, manifest.getString("releaseId"))
+                }.onFailure { cleanupError ->
+                    Log.e(TAG, "Could not clean cancelled cross-reference staging data", cleanupError)
+                }
             }
             CrossReferenceLoadState.available("Installation was cancelled. Scripture reading is unaffected.")
             throw cancelled
         } catch (error: Exception) {
-            discardUnverifiedRelease(db, manifest.getString("releaseId"))
+            runCatching {
+                discardUnverifiedRelease(db, manifest.getString("releaseId"))
+            }.onFailure { cleanupError ->
+                Log.e(TAG, "Could not clean failed cross-reference staging data", cleanupError)
+            }
             CrossReferenceLoadState.failed(
                 error.message ?: "Cross-reference installation failed."
             )
@@ -687,7 +695,7 @@ object CrossReferenceLoader {
      * Removes only an unverified staging release. A verified release is never
      * discarded by failure cleanup, preserving the last known-good resource.
      */
-    private suspend fun discardUnverifiedRelease(db: AppDatabase, releaseId: String) {
+    internal suspend fun discardUnverifiedRelease(db: AppDatabase, releaseId: String) {
         db.withTransaction {
             val release = db.resourceDao().releaseById(releaseId)
             if (release != null && !release.isVerified) {
