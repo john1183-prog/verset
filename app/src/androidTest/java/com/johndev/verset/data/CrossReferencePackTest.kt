@@ -19,6 +19,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
@@ -41,6 +43,31 @@ class CrossReferencePackTest {
         assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://raw.githubusercontent.com.evil.example/data.tsv")))
         assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://user@raw.githubusercontent.com/data.tsv")))
         assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://raw.githubusercontent.com:8443/data.tsv")))
+    }
+
+    @Test
+    fun payloadCopyRejectsOversizedAndTruncatedResponses() {
+        val oversizedOutput = ByteArrayOutputStream()
+        val oversizedFailure = runCatching {
+            copyCrossReferencePayloadWithinSize(
+                ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+                oversizedOutput,
+                expectedBytes = 2
+            )
+        }.exceptionOrNull()
+        assertNotNull("An oversized response must be rejected", oversizedFailure)
+        assertEquals("Oversized bytes must not be written", 0, oversizedOutput.size())
+
+        val truncatedOutput = ByteArrayOutputStream()
+        val truncatedFailure = runCatching {
+            copyCrossReferencePayloadWithinSize(
+                ByteArrayInputStream(byteArrayOf(1, 2)),
+                truncatedOutput,
+                expectedBytes = 3
+            )
+        }.exceptionOrNull()
+        assertNotNull("A truncated response must be rejected", truncatedFailure)
+        assertEquals("Received bytes may be staged but the file is rejected", 2, truncatedOutput.size())
     }
 
     @Test
