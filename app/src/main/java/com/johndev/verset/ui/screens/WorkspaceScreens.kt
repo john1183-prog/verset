@@ -430,7 +430,7 @@ fun ExploreScreen(
             } else if (picked == null) {
                 Card(Modifier.fillMaxWidth()) {
                     Text(
-                        "Nothing saved yet. Tag a verse in Read and it will appear here.",
+                        "No complete tagged Scripture passages yet. Tag a verse in Read and it will appear here.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(18.dp)

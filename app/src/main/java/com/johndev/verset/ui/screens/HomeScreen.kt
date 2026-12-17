@@ -56,7 +56,7 @@ fun HomeScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int, ch
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else if (picked == null) {
             Text(
-                "Nothing saved yet. Tag a verse in Read and it'll start showing up here.",
+                "No complete tagged Scripture passages yet. Tag a verse in Read and it will appear here.",
                 style = MaterialTheme.typography.bodyMedium
             )
         } else {
