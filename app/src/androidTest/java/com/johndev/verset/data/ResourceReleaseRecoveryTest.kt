@@ -8,6 +8,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -54,6 +55,50 @@ class ResourceReleaseRecoveryTest {
 
             assertNull(dao.releaseById("test.release.failed"))
             assertNotNull(dao.releaseById("test.release.known-good"))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun retryCannotReplaceVerifiedReleaseAfterIntegrityFailure() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val resourceId = "test.resource.retry"
+            val releaseId = "test.release.verified-retry"
+            val dao = database.resourceDao()
+            dao.insertResource(
+                ResourceEntity(
+                    resourceId = resourceId,
+                    resourceType = "cross_reference",
+                    name = "Verified retry test resource"
+                )
+            )
+            dao.insertRelease(
+                ResourceReleaseEntity(
+                    releaseId = releaseId,
+                    resourceId = resourceId,
+                    version = "verified",
+                    installedAt = 1L,
+                    isVerified = true,
+                    isActive = true
+                )
+            )
+
+            var rejected = false
+            try {
+                CrossReferenceLoader.requireReplaceableStagingRelease(
+                    dao.releaseById(releaseId)
+                )
+            } catch (_: IllegalStateException) {
+                rejected = true
+            }
+
+            assertTrue(rejected)
+            assertNotNull(dao.releaseById(releaseId))
         } finally {
             database.close()
         }
