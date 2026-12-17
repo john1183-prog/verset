@@ -14,14 +14,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.Assert.assertEquals
+import org.junit.Assert.assertEquals\nimport org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
+import java.io.File\nimport java.net.URL
 import java.util.concurrent.atomic.AtomicLong
 
 class CrossReferencePackTest {
+    @Test
+    fun payloadUrlPolicyRejectsRedirectDestinationsAndNonHttpsOrigins() {
+        assertTrue(
+            isApprovedCrossReferencePayloadUrl(
+                URL("https://raw.githubusercontent.com/CrossReferences-org/bible-cross-references/pinned/data.tsv")
+            )
+        )
+        assertTrue(
+            isApprovedCrossReferencePayloadUrl(
+                URL("https://raw.githubusercontent.com:443/CrossReferences-org/bible-cross-references/pinned/data.tsv")
+            )
+        )
+        assertFalse(isApprovedCrossReferencePayloadUrl(URL("http://raw.githubusercontent.com/data.tsv")))
+        assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://github.com/data.tsv")))
+        assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://raw.githubusercontent.com.evil.example/data.tsv")))
+        assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://user@raw.githubusercontent.com/data.tsv")))
+        assertFalse(isApprovedCrossReferencePayloadUrl(URL("https://raw.githubusercontent.com:8443/data.tsv")))
+    }
+
     @Test
     fun pinnedPackInstallsWithCompleteProvenanceAndResolvableTargets() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
