@@ -132,7 +132,11 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                                 val pairs = entries.mapNotNull { entry ->
                                                     tags.find { it.id == entry.tagId }?.let { entry to it }
                                                 }
-                                                pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
+                                                if (pairs.isEmpty()) {
+                                                    snackbarHostState.showSnackbar("No saved verses to export.")
+                                                } else {
+                                                    pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
+                                                }
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (failure: Exception) {
