@@ -652,6 +652,22 @@ private fun BookListItem(book: BookMeta, onOpenBook: (Int) -> Unit) {
 }
 
 @Composable
+internal fun SearchFailureMessage(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+        Text(message, color = MaterialTheme.colorScheme.error)
+        TextButton(
+            onClick = onRetry,
+            modifier = Modifier.padding(top = 8.dp)
+        ) {
+            Text("Retry search")
+        }
+    }
+}
+
+@Composable
 fun ScriptureSearchScreen(
     repository: BibleRepository,
     onOpenVerse: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
