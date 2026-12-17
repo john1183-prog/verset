@@ -367,10 +367,12 @@ interface TagAssignmentDao {
         SELECT DISTINCT st.targetKey
         FROM tag_assignments ta
         INNER JOIN study_targets st ON st.id = ta.targetId
-        WHERE st.targetKey IN (:targetKeys)
+        WHERE st.targetType = 'passage'
+          AND st.bookIndexSnapshot = :bookIndex
+          AND (:chapter IS NULL OR st.chapterLabel = CAST(:chapter AS TEXT))
         ORDER BY st.targetKey
     """)
-    fun taggedTargetKeysForTargetsFlow(targetKeys: List<String>): Flow<List<String>>
+    fun taggedTargetKeysInReaderScopeFlow(bookIndex: Int, chapter: Int?): Flow<List<String>>
 }
 
 @Dao
@@ -850,10 +852,12 @@ interface HighlightDao {
                h.selectedText, h.startOffset, h.endOffset, h.colorHex, h.createdAt, h.updatedAt
         FROM highlights h
         INNER JOIN study_targets st ON st.id = h.targetId
-        WHERE st.targetKey IN (:targetKeys)
+        WHERE st.targetType = 'passage'
+          AND st.bookIndexSnapshot = :bookIndex
+          AND (:chapter IS NULL OR st.chapterLabel = CAST(:chapter AS TEXT))
         ORDER BY h.createdAt DESC
     """)
-    fun forTargetsFlow(targetKeys: List<String>): Flow<List<HighlightView>>
+    fun inReaderScopeFlow(bookIndex: Int, chapter: Int?): Flow<List<HighlightView>>
 
     @Query("SELECT * FROM highlights WHERE highlightId = :highlightId LIMIT 1")
     suspend fun byId(highlightId: String): HighlightEntity?
