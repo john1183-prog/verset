@@ -968,3 +968,98 @@ class StudyRepositoryTest {
         }
     }
 }
+
+    @Test
+    fun readerDecorationFlowsAreScopedToBookChapterAndPassageTargets() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(database)
+            val john316 = StudyTargetInput(
+                targetKey = "reader:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world",
+                bookIndexSnapshot = 42,
+                bookNameSnapshot = "John",
+                chapterLabel = "3",
+                startVerseLabel = "16"
+            )
+            val john317 = john316.copy(
+                targetKey = "reader:John:3:17",
+                referenceSnapshot = "John 3:17",
+                textSnapshot = "For God sent not his Son",
+                startVerseLabel = "17"
+            )
+            val john41 = john316.copy(
+                targetKey = "reader:John:4:1",
+                referenceSnapshot = "John 4:1",
+                chapterLabel = "4",
+                startVerseLabel = "1"
+            )
+            val acts11 = john316.copy(
+                targetKey = "reader:Acts:1:1",
+                referenceSnapshot = "Acts 1:1",
+                bookIndexSnapshot = 43,
+                bookNameSnapshot = "Acts",
+                chapterLabel = "1",
+                startVerseLabel = "1"
+            )
+            val surfaceWord = john316.copy(
+                targetKey = "reader-word:John:3:16:love",
+                targetType = "surface_word",
+                referenceSnapshot = "John 3:16 · love",
+                textSnapshot = "love"
+            )
+
+            val tag = repository.getOrCreateTag("Reader scope")
+            listOf(john316, john317, john41, acts11, surfaceWord).forEach {
+                repository.saveTagAssignment(it, tag.id)
+            }
+            repository.addHighlight(john316, "so loved", 8, 16)
+            repository.addHighlight(john317, "sent not", 4, 12)
+            repository.addHighlight(john41, "Jesus therefore", 0, 15)
+            repository.addHighlight(acts11, "The former treatise", 0, 19)
+            repository.addHighlight(surfaceWord, "love")
+
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey),
+                repository.taggedTargetKeysInReaderScopeFlow(42, 3).first()
+            )
+            assertEquals(
+                listOf(john41.targetKey),
+                repository.taggedTargetKeysInReaderScopeFlow(42, 4).first()
+            )
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey, john41.targetKey),
+                repository.taggedTargetKeysInReaderScopeFlow(42, null).first()
+            )
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey),
+                repository.highlightsInReaderScopeFlow(42, 3).first().map { it.targetKey }.sorted()
+            )
+            assertEquals(
+                listOf(john41.targetKey),
+                repository.highlightsInReaderScopeFlow(42, 4).first().map { it.targetKey }
+            )
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey, john41.targetKey),
+                repository.highlightsInReaderScopeFlow(42, null).first().map { it.targetKey }.sorted()
+            )
+
+            val john318 = john316.copy(
+                targetKey = "reader:John:3:18",
+                referenceSnapshot = "John 3:18",
+                startVerseLabel = "18"
+            )
+            repository.saveTagAssignment(john318, tag.id)
+            assertEquals(
+                listOf(john316.targetKey, john317.targetKey, john318.targetKey),
+                repository.taggedTargetKeysInReaderScopeFlow(42, 3).first()
+            )
+        } finally {
+            database.close()
+        }
+    }
