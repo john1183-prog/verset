@@ -461,9 +461,9 @@ object CrossReferenceLoader {
                 isActive = false
             )
 
-            val existingRelease = db.resourceDao().releaseById(releaseId)
-            requireReplaceableStagingRelease(existingRelease)
             db.withTransaction {
+                val existingRelease = db.resourceDao().releaseById(releaseId)
+                requireReplaceableStagingRelease(existingRelease)
                 if (existingRelease != null) {
                     db.resourceDao().deleteRelease(releaseId)
                 }
