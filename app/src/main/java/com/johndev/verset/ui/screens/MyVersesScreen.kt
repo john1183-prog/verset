@@ -34,6 +34,8 @@ import com.johndev.verset.export.PdfExporter
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,10 +44,14 @@ import kotlinx.coroutines.withContext
 fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int, chapter: Int) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
-    val allEntries by repository.allEntriesFlow().collectAsState(initial = emptyList())
     var selectedTagId by rememberSaveable { mutableStateOf<Long?>(null) }
     val selectedTag = tags.find { it.id == selectedTagId }
     var showAllVerses by rememberSaveable { mutableStateOf(false) }
+    val allEntriesFlow = remember(repository, showAllVerses, selectedTagId) {
+        if (showAllVerses && selectedTagId == null) repository.allEntriesFlow()
+        else flowOf(emptyList())
+    }
+    val allEntries by allEntriesFlow.collectAsState(initial = emptyList())
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -67,6 +73,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     }
 
     var isExporting by remember { mutableStateOf(false) }
+    var isPreparingAllVersesExport by remember { mutableStateOf(false) }
 
     fun runPdfExport(request: PdfExportRequest, theme: com.johndev.verset.export.PdfTheme) {
         scope.launch {
@@ -114,10 +121,31 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                         )
                                     }
                                 }
-                                IconButton(onClick = {
-                                    val pairs = allEntries.mapNotNull { e -> tags.find { it.id == e.tagId }?.let { e to it } }
-                                    pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
-                                }) { Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export everything as PDF") }
+                                IconButton(
+                                    enabled = !isPreparingAllVersesExport,
+                                    onClick = {
+                                        scope.launch {
+                                            isPreparingAllVersesExport = true
+                                            try {
+                                                val entries = repository.allEntriesFlow().first()
+                                                val pairs = entries.mapNotNull { entry ->
+                                                    tags.find { it.id == entry.tagId }?.let { entry to it }
+                                                }
+                                                pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
+                                            } catch (failure: Exception) {
+                                                snackbarHostState.showSnackbar("Could not load saved verses for export.")
+                                            } finally {
+                                                isPreparingAllVersesExport = false
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    if (isPreparingAllVersesExport) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export everything as PDF")
+                                    }
+                                }
                             }
                         }
                         if (selectionMode && showAllVerses) {
