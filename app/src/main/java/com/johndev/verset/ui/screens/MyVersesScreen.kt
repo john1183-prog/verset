@@ -33,6 +33,7 @@ import com.johndev.verset.export.ImageFont
 import com.johndev.verset.export.PdfExporter
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -132,6 +133,8 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                                     tags.find { it.id == entry.tagId }?.let { entry to it }
                                                 }
                                                 pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
                                             } catch (failure: Exception) {
                                                 snackbarHostState.showSnackbar("Could not load saved verses for export.")
                                             } finally {
