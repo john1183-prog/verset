@@ -70,15 +70,18 @@ jobs:
           if-no-files-found: error
 
   instrumented-tests:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Main and manual runs execute the full suite. The database redesign branch
+    # runs the focused backup/restore suite on every push to verify this change
+    # without paying for the full graph-import suite each time.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/redesign/database-v2'
     runs-on: ubuntu-latest
     needs: build
-    # The full pinned graph import + integrity verification takes ~16 minutes on CI.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
       - name: Checkout pinned cross-reference test fixture
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v4
         with:
           repository: CrossReferences-org/bible-cross-references
@@ -90,6 +93,7 @@ jobs:
           persist-credentials: false
 
       - name: Stage cross-reference instrumentation fixture
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p app/src/androidTest/assets
           cp .ci/crossreferences-source/tsv/crossreferences_kjv.tsv app/src/androidTest/assets/kjv_crossreferences.tsv
@@ -118,7 +122,12 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: gradle connectedDebugAndroidTest --stacktrace
+          script: |
+            if [ "${GITHUB_REF}" = "refs/heads/redesign/database-v2" ] && [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              gradle connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.johndev.verset.data.StudyBackupManagerTest --stacktrace
+            else
+              gradle connectedDebugAndroidTest --stacktrace
+            fi
 
       - name: Upload instrumented test reports
         if: always()
