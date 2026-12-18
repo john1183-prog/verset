@@ -217,4 +217,93 @@ class StudyBackupManagerTest {
         }
     }
 
+
+    @Test
+    fun trailingDataIsRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Trailing data must not replace this.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+            val malformed = output.toByteArray() + " unexpected".toByteArray(Charsets.UTF_8)
+
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(malformed))
+            }
+            assertTrue("Trailing non-JSON data must be rejected", failure.isFailure)
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+            assertEquals(
+                "Trailing data must not replace this.",
+                repository.notesFlow().first().single().body
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun malformedUtf8IsRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Invalid UTF-8 must not replace this.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+            val malformed = output.toByteArray() + byteArrayOf(0xC3.toByte())
+
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(malformed))
+            }
+            assertTrue("Malformed UTF-8 must be rejected", failure.isFailure)
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+            assertEquals(
+                "Invalid UTF-8 must not replace this.",
+                repository.notesFlow().first().single().body
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun stagingFilesAreRemovedAfterSuccessfulAndFailedRestore() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Cleanup verification.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            val tempRoot = File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
+            val stagingDirectory = File(tempRoot, "verseweb-restore-staging")
+            val initialFiles = stagingDirectory.list()?.toSet() ?: emptySet()
+
+            val failedInput = output.toByteArray() + " trailing".toByteArray(Charsets.UTF_8)
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(failedInput))
+            }
+            assertTrue("Invalid restore fixture must fail", failure.isFailure)
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet())
+
+            manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet())
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+        } finally {
+            db.close()
+        }
+    }
+
 }
