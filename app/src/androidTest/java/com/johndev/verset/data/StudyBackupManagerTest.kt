@@ -186,7 +186,9 @@ class StudyBackupManagerTest {
             val repository = StudyRepository(db)
             repository.createNote(title = "Keep me", body = "Existing local note.")
             val manager = StudyBackupManager(db)
-            val validBackup = ByteArrayOutputStream().also(manager::exportTo).toByteArray()
+            val backupOutput = ByteArrayOutputStream()
+            manager.exportTo(backupOutput)
+            val validBackup = backupOutput.toByteArray()
             val padding = object : InputStream() {
                 private var remaining = 20 * 1024 * 1024 + 1 - validBackup.size
 
