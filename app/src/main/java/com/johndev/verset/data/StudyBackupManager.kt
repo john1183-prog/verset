@@ -202,11 +202,11 @@ class StudyBackupManager(private val database: AppDatabase) {
             "This is not a VerseWeb study backup."
         }
         expectName(reader, "version")
-        require(reader.nextInt() == VERSION) {
+        require(nextJsonLong(reader) == VERSION.toLong()) {
             "This backup version is not supported."
         }
         expectName(reader, "createdAt")
-        require(reader.nextLong() > 0L) { "Backup timestamp is invalid." }
+        require(nextJsonLong(reader) > 0L) { "Backup timestamp is invalid." }
         expectName(reader, "tables")
         reader.beginObject()
 
@@ -321,6 +321,17 @@ class StudyBackupManager(private val database: AppDatabase) {
             JSONObject().put(BLOB_MARKER, encoded)
         }
         else -> error("Backup contains an unsupported JSON value.")
+    }
+
+    private fun nextJsonLong(reader: JsonReader): Long {
+        require(reader.peek() == JsonToken.NUMBER) {
+            "Backup contains a value with the wrong JSON type."
+        }
+        val raw = reader.nextString()
+        require(raw.matches(Regex("-?(0|[1-9][0-9]*)"))) {
+            "Backup contains an invalid integer."
+        }
+        return raw.toLongOrNull() ?: error("Backup contains an out-of-range integer.")
     }
 
     private fun expectName(reader: JsonReader, expected: String) {
