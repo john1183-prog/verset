@@ -53,8 +53,8 @@ jobs:
           python3 tools/verify_kjv_assets.py --source-root .ci/kjv-source --assets-root app/src/main/assets
           python3 tools/verify_crossreferences.py --source-root .ci/crossreferences-source --assets-root app/src/main/assets
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build debug APK and compile instrumentation tests
+        run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
