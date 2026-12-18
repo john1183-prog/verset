@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 @RunWith(AndroidJUnit4::class)
 class StudyBackupManagerTest {
@@ -136,6 +137,40 @@ class StudyBackupManagerTest {
             db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { cursor ->
                 assertTrue("Rollback must preserve a valid database", !cursor.moveToFirst())
             }
+        } finally {
+            db.close()
+        }
+    }
+
+
+    @Test
+    fun oversizedBackupIsRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Existing local note.")
+            val manager = StudyBackupManager(db)
+            val oversized = object : InputStream() {
+                private var remaining = 20 * 1024 * 1024 + 1
+
+                override fun read(): Int = -1
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (remaining == 0) return -1
+                    val count = minOf(length, remaining)
+                    buffer.fill(0, offset, offset + count)
+                    remaining -= count
+                    return count
+                }
+            }
+
+            val failure = runCatching { manager.restoreFrom(oversized) }
+            assertTrue("A backup over the documented size limit must be rejected", failure.isFailure)
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+            assertEquals("Existing local note.", repository.notesFlow().first().single().body)
         } finally {
             db.close()
         }
