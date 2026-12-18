@@ -193,7 +193,7 @@ class StudyBackupManager(private val database: AppDatabase) {
         val decoder = StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-        val reader = JsonReader(InputStreamReader(NonClosingInputStream(input), decoder))
+        val reader = JsonReader(InputStreamReader(NonClosingInputStream(BoundedInputStream(input)), decoder))
         reader.isLenient = false
 
         reader.beginObject()
