@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.SequenceInputStream
 
 @RunWith(AndroidJUnit4::class)
 class StudyBackupManagerTest {
@@ -185,19 +186,25 @@ class StudyBackupManagerTest {
             val repository = StudyRepository(db)
             repository.createNote(title = "Keep me", body = "Existing local note.")
             val manager = StudyBackupManager(db)
-            val oversized = object : InputStream() {
-                private var remaining = 20 * 1024 * 1024 + 1
+            val validBackup = ByteArrayOutputStream().also(manager::exportTo).toByteArray()
+            val padding = object : InputStream() {
+                private var remaining = 20 * 1024 * 1024 + 1 - validBackup.size
 
-                override fun read(): Int = -1
+                override fun read(): Int {
+                    if (remaining == 0) return -1
+                    remaining--
+                    return ' '.code
+                }
 
                 override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                     if (remaining == 0) return -1
                     val count = minOf(length, remaining)
-                    buffer.fill(0, offset, offset + count)
+                    buffer.fill(' '.code.toByte(), offset, offset + count)
                     remaining -= count
                     return count
                 }
             }
+            val oversized = SequenceInputStream(ByteArrayInputStream(validBackup), padding)
 
             val failure = runCatching { manager.restoreFrom(oversized) }
             assertTrue("A backup over the documented size limit must be rejected", failure.isFailure)
