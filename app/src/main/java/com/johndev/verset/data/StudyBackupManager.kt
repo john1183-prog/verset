@@ -253,10 +253,11 @@ class StudyBackupManager(private val database: AppDatabase) {
                 "The $table table exceeds the backup safety limit."
             }
             val values = readRow(reader, table, expectedColumns, schemaByName)
-            val inserted = stageDb.insert(
+            val inserted = stageDb.insertWithOnConflict(
                 stageTable(table),
-                SQLiteDatabase.CONFLICT_ABORT,
-                values
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_ABORT
             )
             check(inserted != -1L) { "Could not stage a record in $table." }
         }
@@ -370,7 +371,7 @@ class StudyBackupManager(private val database: AppDatabase) {
             while (cursor.moveToNext()) {
                 columns += ColumnSchema(
                     name = cursor.getString(nameIndex),
-                    declaredType = cursor.getString(typeIndex).uppercase(),
+                    declaredType = (cursor.getString(typeIndex) ?: "").uppercase(),
                     notNull = cursor.getInt(notNullIndex) != 0,
                     primaryKeyPosition = cursor.getInt(primaryKeyIndex)
                 )
