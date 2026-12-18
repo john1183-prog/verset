@@ -89,8 +89,6 @@ class StudyBackupManager(private val database: AppDatabase) {
 
         try {
             stageDb = SQLiteDatabase.openOrCreateDatabase(stageFile, null)
-            stageDb.execSQL("PRAGMA journal_mode=DELETE")
-            stageDb.execSQL("PRAGMA synchronous=NORMAL")
             createStageTables(stageDb, schemas)
 
             val counts = linkedMapOf<String, Int>()
