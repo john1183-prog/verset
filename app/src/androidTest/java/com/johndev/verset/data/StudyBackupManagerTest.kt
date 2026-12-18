@@ -144,6 +144,38 @@ class StudyBackupManagerTest {
 
 
     @Test
+    fun wrongColumnTypeIsRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "Existing local note.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            val root = JSONObject(output.toString("UTF-8"))
+            val notes = root.getJSONObject("tables")
+                .getJSONObject("study_notes")
+                .getJSONArray("rows")
+            notes.getJSONObject(0).put("createdAt", "not a timestamp")
+
+            val failure = runCatching {
+                manager.restoreFrom(
+                    ByteArrayInputStream(root.toString().toByteArray(Charsets.UTF_8))
+                )
+            }
+            assertTrue("A text value must not be accepted for an INTEGER column", failure.isFailure)
+            assertEquals("Keep me", repository.notesFlow().first().single().title)
+            assertEquals("Existing local note.", repository.notesFlow().first().single().body)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun oversizedBackupIsRejectedWithoutReplacingExistingRecords() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)

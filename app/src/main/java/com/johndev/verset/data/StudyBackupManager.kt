@@ -43,7 +43,7 @@ class StudyBackupManager(private val database: AppDatabase) {
                 .name("tables").beginObject()
 
             for (table in EXPORT_ORDER) {
-                val columns = tableColumns(sqlite, table)
+                val columns = tableSchema(sqlite, table).map { it.name }
                 var rowCount = 0
                 writer.name(table).beginObject()
                 writer.name("columns").beginArray()
@@ -100,7 +100,9 @@ class StudyBackupManager(private val database: AppDatabase) {
         // Validate every table, column and row before touching existing user data.
         for (table in EXPORT_ORDER) {
             val tableJson = tables.getJSONObject(table)
-            val expectedColumns = tableColumns(sqlite, table)
+            val schema = tableSchema(sqlite, table)
+            val expectedColumns = schema.map { it.name }
+            val schemaByName = schema.associateBy { it.name }
             val suppliedColumns = tableJson.getJSONArray("columns").toStringList()
             require(suppliedColumns == expectedColumns) {
                 "The $table schema does not match this app version."
@@ -118,7 +120,9 @@ class StudyBackupManager(private val database: AppDatabase) {
                 }
                 val content = ContentValues()
                 for (column in expectedColumns) {
-                    putJsonValue(content, column, row.get(column))
+                    val value = row.get(column)
+                    validateJsonValue(table, schemaByName.getValue(column), value)
+                    putJsonValue(content, column, value)
                 }
                 values += content
             }
@@ -165,15 +169,76 @@ class StudyBackupManager(private val database: AppDatabase) {
         return output.toByteArray()
     }
 
-    private fun tableColumns(db: SupportSQLiteDatabase, table: String): List<String> {
+    private data class ColumnSchema(
+        val name: String,
+        val declaredType: String,
+        val notNull: Boolean,
+        val primaryKeyPosition: Int
+    )
+
+    private fun tableSchema(db: SupportSQLiteDatabase, table: String): List<ColumnSchema> {
         require(table in EXPORT_ORDER) { "Unsupported backup table." }
-        val columns = mutableListOf<String>()
+        val columns = mutableListOf<ColumnSchema>()
         db.query("PRAGMA table_info(${quote(table)})").use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
-            while (cursor.moveToNext()) columns += cursor.getString(nameIndex)
+            val typeIndex = cursor.getColumnIndexOrThrow("type")
+            val notNullIndex = cursor.getColumnIndexOrThrow("notnull")
+            val primaryKeyIndex = cursor.getColumnIndexOrThrow("pk")
+            while (cursor.moveToNext()) {
+                columns += ColumnSchema(
+                    name = cursor.getString(nameIndex),
+                    declaredType = cursor.getString(typeIndex).uppercase(),
+                    notNull = cursor.getInt(notNullIndex) != 0,
+                    primaryKeyPosition = cursor.getInt(primaryKeyIndex)
+                )
+            }
         }
         check(columns.isNotEmpty()) { "Required study table $table is unavailable." }
         return columns
+    }
+
+    /** Reject SQLite's permissive coercions before any existing study rows are deleted. */
+    private fun validateJsonValue(table: String, column: ColumnSchema, value: Any) {
+        if (value === JSONObject.NULL) {
+            require(!column.notNull && column.primaryKeyPosition == 0) {
+                "Backup contains NULL for required field $table.${column.name}."
+            }
+            return
+        }
+
+        val valid = when (sqliteAffinity(column.declaredType)) {
+            "INTEGER" -> value is Int || value is Long
+            "REAL" -> (value is Int || value is Long || value is Double) &&
+                (value !is Double || value.isFinite())
+            "TEXT" -> value is String
+            "BLOB" -> value is JSONObject && value.length() == 1 &&
+                value.has(BLOB_MARKER) && value.opt(BLOB_MARKER) is String
+            "NUMERIC" -> (value is Int || value is Long) ||
+                (value is Double && value.isFinite()) || value is String
+            else -> false
+        }
+        require(valid) {
+            "Backup contains a value with the wrong type for $table.${column.name}."
+        }
+        if (value is JSONObject) {
+            val encoded = value.getString(BLOB_MARKER)
+            val decoded = try {
+                Base64.decode(encoded, Base64.DEFAULT)
+            } catch (_: IllegalArgumentException) {
+                throw IllegalArgumentException("Backup contains invalid binary data.")
+            }
+            require(Base64.encodeToString(decoded, Base64.NO_WRAP) == encoded) {
+                "Backup contains invalid binary data."
+            }
+        }
+    }
+
+    private fun sqliteAffinity(declaredType: String): String = when {
+        "INT" in declaredType -> "INTEGER"
+        listOf("CHAR", "CLOB", "TEXT").any(declaredType::contains) -> "TEXT"
+        declaredType.isEmpty() || "BLOB" in declaredType -> "BLOB"
+        listOf("REAL", "FLOA", "DOUB").any(declaredType::contains) -> "REAL"
+        else -> "NUMERIC"
     }
 
     private fun writeCursorValue(writer: JsonWriter, cursor: Cursor, index: Int) {
