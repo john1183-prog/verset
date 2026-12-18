@@ -9,7 +9,6 @@ import android.util.JsonToken
 import android.util.JsonWriter
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
@@ -109,7 +108,7 @@ class StudyBackupManager(private val database: AppDatabase) {
                 }
                 for (table in EXPORT_ORDER) {
                     val columns = schemas.getValue(table).map { it.name }
-                    stageDb.query("SELECT * FROM ${quote(stageTable(table))}").use { cursor ->
+                    stageDb.rawQuery("SELECT * FROM ${quote(stageTable(table))}", null).use { cursor ->
                         while (cursor.moveToNext()) {
                             val values = cursor.toContentValues(columns)
                             val inserted = liveDb.insert(
