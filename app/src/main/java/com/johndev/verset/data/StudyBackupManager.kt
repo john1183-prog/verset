@@ -4,23 +4,28 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
+import android.util.JsonReader
+import android.util.JsonToken
 import android.util.JsonWriter
 import androidx.sqlite.db.SupportSQLiteDatabase
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 /**
  * Versioned, offline backup of user-authored study data.
  *
- * Scripture and verified resource packs are deliberately excluded. Restoring replaces
- * the personal-study dataset as one SQLite transaction; a malformed backup cannot
- * leave a partially restored library.
+ * Scripture and verified resource packs are deliberately excluded. Restore first
+ * streams and validates into an independent, disk-backed SQLite database. The live
+ * study tables are replaced only after staging succeeds, in one transaction.
  */
 class StudyBackupManager(private val database: AppDatabase) {
     data class Summary(val tableCounts: Map<String, Int>) {
@@ -32,8 +37,6 @@ class StudyBackupManager(private val database: AppDatabase) {
         val counts = linkedMapOf<String, Int>()
         val writer = JsonWriter(OutputStreamWriter(LimitedOutputStream(output), StandardCharsets.UTF_8))
 
-        // A single SQLite transaction keeps all exported tables from representing
-        // different moments if another part of the app changes study data mid-export.
         sqlite.beginTransaction()
         try {
             writer.beginObject()
@@ -79,94 +82,266 @@ class StudyBackupManager(private val database: AppDatabase) {
     }
 
     fun restoreFrom(input: InputStream): Summary {
-        val bytes = readBounded(input)
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BACKUP_BYTES) {
-            "Backup is empty or exceeds the supported 20 MB limit."
-        }
-        val root = JSONObject(String(bytes, StandardCharsets.UTF_8))
-        require(root.optString("format") == FORMAT) { "This is not a VerseWeb study backup." }
-        require(root.optInt("version", -1) == VERSION) { "This backup version is not supported." }
-        val tables = root.optJSONObject("tables")
-            ?: error("Backup is missing its study data.")
-        require(tables.length() == EXPORT_ORDER.size &&
-            EXPORT_ORDER.all(tables::has)) {
-            "Backup is incomplete or contains an unsupported table set."
-        }
+        val liveDb = database.openHelper.writableDatabase
+        val schemas = EXPORT_ORDER.associateWith { tableSchema(liveDb, it) }
+        val stageFile = createStageFile(liveDb)
+        var stageDb: SQLiteDatabase? = null
 
-        val sqlite = database.openHelper.writableDatabase
-        val prepared = linkedMapOf<String, List<ContentValues>>()
-        val counts = linkedMapOf<String, Int>()
-
-        // Validate every table, column and row before touching existing user data.
-        for (table in EXPORT_ORDER) {
-            val tableJson = tables.getJSONObject(table)
-            val schema = tableSchema(sqlite, table)
-            val expectedColumns = schema.map { it.name }
-            val schemaByName = schema.associateBy { it.name }
-            val suppliedColumns = tableJson.getJSONArray("columns").toStringList()
-            require(suppliedColumns == expectedColumns) {
-                "The $table schema does not match this app version."
-            }
-            val rows = tableJson.getJSONArray("rows")
-            require(rows.length() <= MAX_ROWS_PER_TABLE) {
-                "The $table table exceeds the backup safety limit."
-            }
-            val values = ArrayList<ContentValues>(rows.length())
-            for (index in 0 until rows.length()) {
-                val row = rows.getJSONObject(index)
-                require(row.length() == expectedColumns.size &&
-                    expectedColumns.all(row::has)) {
-                    "A record in $table has missing or unexpected fields."
-                }
-                val content = ContentValues()
-                for (column in expectedColumns) {
-                    val value = row.get(column)
-                    validateJsonValue(table, schemaByName.getValue(column), value)
-                    putJsonValue(content, column, value)
-                }
-                values += content
-            }
-            prepared[table] = values
-            counts[table] = values.size
-        }
-
-        sqlite.beginTransaction()
         try {
-            for (table in DELETE_ORDER) {
-                sqlite.execSQL("DELETE FROM ${quote(table)}")
+            stageDb = SQLiteDatabase.openOrCreateDatabase(stageFile, null)
+            stageDb.execSQL("PRAGMA journal_mode=DELETE")
+            stageDb.execSQL("PRAGMA synchronous=NORMAL")
+            createStageTables(stageDb, schemas)
+
+            val counts = linkedMapOf<String, Int>()
+            stageDb.beginTransaction()
+            try {
+                streamAndStage(input, schemas, stageDb, counts)
+                stageDb.setTransactionSuccessful()
+            } finally {
+                stageDb.endTransaction()
             }
-            for (table in EXPORT_ORDER) {
-                for (row in prepared.getValue(table)) {
-                    val inserted = sqlite.insert(table, SQLiteDatabase.CONFLICT_ABORT, row)
-                    check(inserted != -1L) { "Could not restore a record in $table." }
+
+            // The input is now fully parsed, type-checked, row-limited and staged.
+            // Only this short replacement phase can modify the user's live records.
+            liveDb.beginTransaction()
+            try {
+                for (table in DELETE_ORDER) {
+                    liveDb.execSQL("DELETE FROM ${quote(table)}")
                 }
-            }
-            sqlite.query("PRAGMA foreign_key_check").use { cursor ->
-                check(!cursor.moveToFirst()) {
-                    "The backup contains invalid study-data references."
+                for (table in EXPORT_ORDER) {
+                    val columns = schemas.getValue(table).map { it.name }
+                    stageDb.query("SELECT * FROM ${quote(stageTable(table))}").use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val values = cursor.toContentValues(columns)
+                            val inserted = liveDb.insert(
+                                table,
+                                SQLiteDatabase.CONFLICT_ABORT,
+                                values
+                            )
+                            check(inserted != -1L) {
+                                "Could not restore a record in $table."
+                            }
+                        }
+                    }
                 }
+                liveDb.query("PRAGMA foreign_key_check").use { cursor ->
+                    check(!cursor.moveToFirst()) {
+                        "The backup contains invalid study-data references."
+                    }
+                }
+                liveDb.setTransactionSuccessful()
+            } finally {
+                liveDb.endTransaction()
             }
-            sqlite.setTransactionSuccessful()
+            return Summary(counts)
         } finally {
-            sqlite.endTransaction()
+            try {
+                stageDb?.close()
+            } finally {
+                deleteStageFiles(stageFile)
+            }
         }
-        return Summary(counts)
     }
 
-    private fun readBounded(input: InputStream): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        var total = 0
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            total += count
-            require(total <= MAX_BACKUP_BYTES) {
-                "Backup is larger than the supported 20 MB limit."
-            }
-            output.write(buffer, 0, count)
+    /**
+     * The staging file is placed beside the live database when possible, keeping it
+     * on the app's private storage volume. In-memory Room tests use the app temp dir.
+     */
+    private fun createStageFile(liveDb: SupportSQLiteDatabase): File {
+        val livePath = liveDb.path
+        val parent = if (livePath.isNotBlank() && livePath != ":memory:") {
+            File(livePath).absoluteFile.parentFile
+        } else {
+            null
+        } ?: File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
+
+        val directory = File(parent, "verseweb-restore-staging")
+        check(directory.isDirectory || directory.mkdirs()) {
+            "Could not create private restore staging storage."
         }
-        return output.toByteArray()
+        return File.createTempFile("restore-", ".sqlite", directory)
+    }
+
+    private fun deleteStageFiles(file: File) {
+        file.delete()
+        File(file.path + "-journal").delete()
+        File(file.path + "-wal").delete()
+        File(file.path + "-shm").delete()
+    }
+
+    private fun createStageTables(
+        stageDb: SQLiteDatabase,
+        schemas: Map<String, List<ColumnSchema>>
+    ) {
+        for (table in EXPORT_ORDER) {
+            val definitions = schemas.getValue(table).joinToString(",") { column ->
+                // Staging deliberately has no constraints. The live Room schema remains
+                // authoritative and enforces all constraints during the final insert.
+                "${quote(column.name)} ${column.declaredType}"
+            }
+            stageDb.execSQL("CREATE TABLE ${quote(stageTable(table))} ($definitions)")
+        }
+    }
+
+    private fun streamAndStage(
+        input: InputStream,
+        schemas: Map<String, List<ColumnSchema>>,
+        stageDb: SQLiteDatabase,
+        counts: MutableMap<String, Int>
+    ) {
+        val decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val reader = JsonReader(InputStreamReader(NonClosingInputStream(input), decoder))
+        reader.isLenient = false
+
+        reader.beginObject()
+        expectName(reader, "format")
+        require(reader.nextString() == FORMAT) {
+            "This is not a VerseWeb study backup."
+        }
+        expectName(reader, "version")
+        require(reader.nextInt() == VERSION) {
+            "This backup version is not supported."
+        }
+        expectName(reader, "createdAt")
+        require(reader.nextLong() > 0L) { "Backup timestamp is invalid." }
+        expectName(reader, "tables")
+        reader.beginObject()
+
+        for (table in EXPORT_ORDER) {
+            expectName(reader, table)
+            val columns = schemas.getValue(table)
+            val count = readAndStageTable(reader, table, columns, stageDb)
+            counts[table] = count
+        }
+
+        require(!reader.hasNext()) {
+            "Backup contains an unsupported or duplicate table."
+        }
+        reader.endObject()
+        reader.endObject()
+        require(reader.peek() == JsonToken.END_DOCUMENT) {
+            "Backup contains trailing data."
+        }
+        reader.close()
+    }
+
+    private fun readAndStageTable(
+        reader: JsonReader,
+        table: String,
+        schema: List<ColumnSchema>,
+        stageDb: SQLiteDatabase
+    ): Int {
+        val expectedColumns = schema.map { it.name }
+        val schemaByName = schema.associateBy { it.name }
+        reader.beginObject()
+
+        expectName(reader, "columns")
+        reader.beginArray()
+        val suppliedColumns = mutableListOf<String>()
+        while (reader.hasNext()) suppliedColumns += reader.nextString()
+        reader.endArray()
+        require(suppliedColumns == expectedColumns) {
+            "The $table schema does not match this app version."
+        }
+
+        expectName(reader, "rows")
+        reader.beginArray()
+        var rowCount = 0
+        while (reader.hasNext()) {
+            rowCount++
+            require(rowCount <= MAX_ROWS_PER_TABLE) {
+                "The $table table exceeds the backup safety limit."
+            }
+            val values = readRow(reader, table, expectedColumns, schemaByName)
+            val inserted = stageDb.insert(
+                stageTable(table),
+                SQLiteDatabase.CONFLICT_ABORT,
+                values
+            )
+            check(inserted != -1L) { "Could not stage a record in $table." }
+        }
+        reader.endArray()
+        reader.endObject()
+        return rowCount
+    }
+
+    private fun readRow(
+        reader: JsonReader,
+        table: String,
+        expectedColumns: List<String>,
+        schemaByName: Map<String, ColumnSchema>
+    ): ContentValues {
+        val values = ContentValues(expectedColumns.size)
+        val seen = HashSet<String>(expectedColumns.size)
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val name = reader.nextName()
+            require(seen.add(name)) {
+                "A record in $table contains a duplicate field."
+            }
+            val column = schemaByName[name]
+                ?: error("A record in $table contains an unexpected field.")
+            val value = readJsonValue(reader)
+            validateJsonValue(table, column, value)
+            putJsonValue(values, name, value)
+        }
+        reader.endObject()
+        require(seen.size == expectedColumns.size && seen.containsAll(expectedColumns)) {
+            "A record in $table has missing fields."
+        }
+        return values
+    }
+
+    private fun readJsonValue(reader: JsonReader): Any = when (reader.peek()) {
+        JsonToken.STRING -> reader.nextString()
+        JsonToken.NUMBER -> {
+            val number = reader.nextString()
+            if (number.any { it == '.' || it == 'e' || it == 'E' }) {
+                number.toDoubleOrNull()?.takeIf(Double::isFinite)
+                    ?: error("Backup contains an invalid number.")
+            } else {
+                number.toLongOrNull()
+                    ?: error("Backup contains an invalid integer.")
+            }
+        }
+        JsonToken.NULL -> {
+            reader.nextNull()
+            JSONObject.NULL
+        }
+        JsonToken.BEGIN_OBJECT -> {
+            reader.beginObject()
+            val marker = reader.nextName()
+            require(marker == BLOB_MARKER) { "Backup contains an unsupported object value." }
+            val encoded = reader.nextString()
+            require(!reader.hasNext()) { "Backup contains an unsupported object value." }
+            reader.endObject()
+            JSONObject().put(BLOB_MARKER, encoded)
+        }
+        else -> error("Backup contains an unsupported JSON value.")
+    }
+
+    private fun expectName(reader: JsonReader, expected: String) {
+        require(reader.hasNext() && reader.nextName() == expected) {
+            "Backup is missing or reorders required field $expected."
+        }
+    }
+
+    private fun Cursor.toContentValues(columns: List<String>): ContentValues {
+        val values = ContentValues(columns.size)
+        columns.forEachIndexed { index, column ->
+            when (getType(index)) {
+                Cursor.FIELD_TYPE_NULL -> values.putNull(column)
+                Cursor.FIELD_TYPE_INTEGER -> values.put(column, getLong(index))
+                Cursor.FIELD_TYPE_FLOAT -> values.put(column, getDouble(index))
+                Cursor.FIELD_TYPE_STRING -> values.put(column, getString(index))
+                Cursor.FIELD_TYPE_BLOB -> values.put(column, getBlob(index))
+                else -> error("Staging database contains an unsupported SQLite value.")
+            }
+        }
+        return values
     }
 
     private data class ColumnSchema(
@@ -197,7 +372,6 @@ class StudyBackupManager(private val database: AppDatabase) {
         return columns
     }
 
-    /** Reject SQLite's permissive coercions before any existing study rows are deleted. */
     private fun validateJsonValue(table: String, column: ColumnSchema, value: Any) {
         if (value === JSONObject.NULL) {
             require(!column.notNull && column.primaryKeyPosition == 0) {
@@ -213,20 +387,17 @@ class StudyBackupManager(private val database: AppDatabase) {
             "TEXT" -> value is String
             "BLOB" -> value is JSONObject && value.length() == 1 &&
                 value.has(BLOB_MARKER) && value.opt(BLOB_MARKER) is String
-            "NUMERIC" -> (value is Int || value is Long) ||
+            "NUMERIC" -> value is Int || value is Long ||
                 (value is Double && value.isFinite()) || value is String
             else -> false
         }
         require(valid) {
             "Backup contains a value with the wrong type for $table.${column.name}."
         }
+
         if (value is JSONObject) {
             val encoded = value.getString(BLOB_MARKER)
-            val decoded = try {
-                Base64.decode(encoded, Base64.DEFAULT)
-            } catch (_: IllegalArgumentException) {
-                throw IllegalArgumentException("Backup contains invalid binary data.")
-            }
+            val decoded = decodeCanonicalBase64(encoded)
             require(Base64.encodeToString(decoded, Base64.NO_WRAP) == encoded) {
                 "Backup contains invalid binary data."
             }
@@ -239,6 +410,18 @@ class StudyBackupManager(private val database: AppDatabase) {
         declaredType.isEmpty() || "BLOB" in declaredType -> "BLOB"
         listOf("REAL", "FLOA", "DOUB").any(declaredType::contains) -> "REAL"
         else -> "NUMERIC"
+    }
+
+    private fun decodeCanonicalBase64(encoded: String): ByteArray {
+        val decoded = try {
+            Base64.decode(encoded, Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("Backup contains invalid binary data.")
+        }
+        require(Base64.encodeToString(decoded, Base64.NO_WRAP) == encoded) {
+            "Backup contains invalid binary data."
+        }
+        return decoded
     }
 
     private fun writeCursorValue(writer: JsonWriter, cursor: Cursor, index: Int) {
@@ -258,33 +441,30 @@ class StudyBackupManager(private val database: AppDatabase) {
     private fun putJsonValue(values: ContentValues, key: String, value: Any) {
         when {
             value === JSONObject.NULL -> values.putNull(key)
-            value is JSONObject && value.has(BLOB_MARKER) -> {
-                val encoded = value.getString(BLOB_MARKER)
-                val decoded = Base64.decode(encoded, Base64.DEFAULT)
-                require(Base64.encodeToString(decoded, Base64.NO_WRAP) == encoded) {
-                    "Backup contains invalid binary data."
-                }
-                values.put(key, decoded)
-            }
+            value is JSONObject && value.has(BLOB_MARKER) ->
+                values.put(key, decodeCanonicalBase64(value.getString(BLOB_MARKER)))
             value is String -> values.put(key, value)
-            value is Boolean -> values.put(key, if (value) 1 else 0)
             value is Int -> values.put(key, value)
             value is Long -> values.put(key, value)
             value is Double -> {
                 require(value.isFinite()) { "Backup contains a non-finite number." }
                 values.put(key, value)
             }
-            value is Number -> values.put(key, value.toLong())
             else -> error("Backup contains an unsupported value.")
         }
     }
 
-    private fun JSONArray.toStringList(): List<String> =
-        (0 until length()).map { getString(it) }
+    private fun stageTable(table: String) = "stage_$table"
 
     private fun quote(identifier: String): String {
-        require(identifier.matches(Regex("[a-z_]+"))) { "Invalid SQLite identifier." }
+        require(identifier.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+            "Invalid SQLite identifier."
+        }
         return "`$identifier`"
+    }
+
+    private class NonClosingInputStream(input: InputStream) : FilterInputStream(input) {
+        override fun close() = Unit
     }
 
     private inner class LimitedOutputStream(private val delegate: OutputStream) : OutputStream() {
@@ -318,14 +498,12 @@ class StudyBackupManager(private val database: AppDatabase) {
         private const val MAX_ROWS_PER_TABLE = 100_000
         private const val BLOB_MARKER = "__verseweb_blob_base64"
 
-        // Parents precede dependants on restore.
         private val EXPORT_ORDER = listOf(
             "study_targets", "study_notes", "tags", "study_collections", "study_sessions",
             "note_targets", "tag_assignments", "bookmarks", "highlights", "collection_items",
             "reading_events", "session_targets", "personal_relationships",
             "study_workspace_states", "reading_positions"
         )
-        // Dependants are cleared before their parents.
         private val DELETE_ORDER = EXPORT_ORDER.asReversed()
     }
 }
