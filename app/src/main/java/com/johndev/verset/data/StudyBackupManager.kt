@@ -474,6 +474,29 @@ class StudyBackupManager(private val database: AppDatabase) {
         return "`$identifier`"
     }
 
+    private class BoundedInputStream(input: InputStream) : FilterInputStream(input) {
+        private var bytesRead = 0L
+
+        override fun read(): Int {
+            val value = super.read()
+            if (value >= 0) account(1)
+            return value
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = super.read(buffer, offset, length)
+            if (count > 0) account(count)
+            return count
+        }
+
+        private fun account(count: Int) {
+            bytesRead += count
+            if (bytesRead > MAX_BACKUP_BYTES) {
+                throw IOException("Backup is larger than the supported 20 MB limit.")
+            }
+        }
+    }
+
     private class NonClosingInputStream(input: InputStream) : FilterInputStream(input) {
         override fun close() = Unit
     }
