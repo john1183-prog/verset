@@ -117,17 +117,14 @@ jobs:
 
       - name: Run database tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          TEST_CLASS_ARGUMENT: ${{ github.ref == 'refs/heads/redesign/database-v2' && github.event_name == 'push' && '-Pandroid.testInstrumentationRunnerArguments.class=com.johndev.verset.data.StudyBackupManagerTest' || '' }}
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: |
-            if [ "${GITHUB_REF}" = "refs/heads/redesign/database-v2" ] && [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-              gradle connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.johndev.verset.data.StudyBackupManagerTest --stacktrace
-            else
-              gradle connectedDebugAndroidTest --stacktrace
-            fi
+          script: gradle connectedDebugAndroidTest $TEST_CLASS_ARGUMENT --stacktrace
 
       - name: Upload instrumented test reports
         if: always()
