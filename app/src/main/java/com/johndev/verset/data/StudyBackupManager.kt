@@ -147,7 +147,7 @@ class StudyBackupManager(private val database: AppDatabase) {
      */
     private fun createStageFile(liveDb: SupportSQLiteDatabase): File {
         val livePath = liveDb.path
-        val parent = if (livePath.isNotBlank() && livePath != ":memory:") {
+        val parent = if (!livePath.isNullOrBlank() && livePath != ":memory:") {
             File(livePath).absoluteFile.parentFile
         } else {
             null
