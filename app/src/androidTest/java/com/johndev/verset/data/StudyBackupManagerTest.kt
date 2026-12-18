@@ -290,17 +290,17 @@ class StudyBackupManagerTest {
 
             val tempRoot = File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
             val stagingDirectory = File(tempRoot, "verseweb-restore-staging")
-            val initialFiles = stagingDirectory.list()?.toSet() ?: emptySet()
+            val initialFiles = stagingDirectory.list()?.toSet() ?: emptySet<String>()
 
             val failedInput = output.toByteArray() + " trailing".toByteArray(Charsets.UTF_8)
             val failure = runCatching {
                 manager.restoreFrom(ByteArrayInputStream(failedInput))
             }
             assertTrue("Invalid restore fixture must fail", failure.isFailure)
-            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet())
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet<String>())
 
             manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
-            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet())
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet<String>())
             assertEquals("Keep me", repository.notesFlow().first().single().title)
         } finally {
             db.close()
