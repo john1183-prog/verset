@@ -86,7 +86,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(28.dp))
         HorizontalDivider()
         Spacer(Modifier.height(20.dp))
-        Text("Backup and sync", style = MaterialTheme.typography.titleMedium)
+        Text("Backup and restore", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         StudyBackupSection(backupManager)
     }
