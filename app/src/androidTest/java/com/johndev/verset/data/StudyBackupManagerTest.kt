@@ -178,6 +178,44 @@ class StudyBackupManagerTest {
     }
 
     @Test
+    fun nullPrimaryKeyIsRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(title = "Keep me", body = "A null primary key must not replace this.")
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            val root = JSONObject(output.toString("UTF-8"))
+            val notes = root.getJSONObject("tables")
+                .getJSONObject("study_notes")
+                .getJSONArray("rows")
+            assertTrue("The exported fixture must contain a note", notes.length() > 0)
+            notes.getJSONObject(0).put("noteId", JSONObject.NULL)
+
+            val failure = runCatching {
+                manager.restoreFrom(
+                    ByteArrayInputStream(root.toString().toByteArray(Charsets.UTF_8))
+                )
+            }
+            assertTrue("A null primary key must be rejected during staging", failure.isFailure)
+            val preserved = repository.notesFlow().first()
+            assertEquals(1, preserved.size)
+            assertEquals("Keep me", preserved.single().title)
+            assertEquals(
+                "A null primary key must not replace this.",
+                preserved.single().body
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun oversizedBackupIsRejectedWithoutReplacingExistingRecords() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
