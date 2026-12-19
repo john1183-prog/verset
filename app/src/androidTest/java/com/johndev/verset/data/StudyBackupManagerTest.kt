@@ -276,6 +276,43 @@ class StudyBackupManagerTest {
     }
 
     @Test
+    fun duplicateJsonFieldsAreRejectedWithoutReplacingExistingRecords() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(
+                title = "Keep me",
+                body = "Duplicate fields must not replace this."
+            )
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            val validBackup = output.toString("UTF-8")
+            val originalField = "\"title\":\"Keep me\""
+            assertTrue("The exported fixture must contain the target title", validBackup.contains(originalField))
+            val malformed = validBackup.replaceFirst(
+                originalField,
+                "\"title\":\"Keep me\",\"title\":\"Overwrite attempt\""
+            )
+
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(malformed.toByteArray(Charsets.UTF_8)))
+            }
+            assertTrue("Duplicate record fields must be rejected", failure.isFailure)
+            val notes = repository.notesFlow().first()
+            assertEquals(1, notes.size)
+            assertEquals("Keep me", notes.single().title)
+            assertEquals("Duplicate fields must not replace this.", notes.single().body)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun stagingFilesAreRemovedAfterSuccessfulAndFailedRestore() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
