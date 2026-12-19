@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.StudyBackupManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +53,8 @@ fun StudyBackupSection(manager: StudyBackupManager) {
                         stream.use(manager::exportTo)
                     }
                     status = "Backup saved: ${summary.totalRecords} personal-study records."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
                     error = true
                     status = failure.message ?: "Backup could not be saved."
@@ -71,7 +74,7 @@ fun StudyBackupSection(manager: StudyBackupManager) {
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Back up notes, bookmarks, highlights, tags, collections, reading history and study sessions to a file. Scripture and verified resource packs are not included. The backup is an unencrypted JSON file; anyone who can open it can read your study data, so store it somewhere private.",
+            "Back up notes, bookmarks, highlights, tags, collections, reading history, study sessions, personal relationships, workspace states and reading positions to a file. Scripture and verified resource packs are not included. Backup files are limited to 20 MB. The backup is an unencrypted JSON file; anyone who can open it can read your study data, so store it somewhere private.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.secondary
         )
@@ -99,7 +102,7 @@ fun StudyBackupSection(manager: StudyBackupManager) {
             )
         }
         Text(
-            "Restore replaces the current personal-study data on this device. Export a fresh backup first if you need to keep the existing data.",
+            "Restore replaces the current personal-study data on this device, including notes, bookmarks, highlights, tags, collections, sessions, relationships, workspace states and reading positions. Export a fresh backup first if you need to keep the existing data.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.secondary
         )
@@ -110,7 +113,7 @@ fun StudyBackupSection(manager: StudyBackupManager) {
             onDismissRequest = { pendingRestore = null },
             title = { Text("Replace personal study data?") },
             text = {
-                Text("The selected backup will replace current notes, bookmarks, highlights, tags, collections, reading history and study sessions. Scripture resources will remain installed. This cannot be undone.")
+                Text("The selected backup will replace current notes, bookmarks, highlights, tags, collections, reading history, study sessions, personal relationships, workspace states and reading positions. Scripture resources will remain installed. Files larger than 20 MB are rejected. This cannot be undone.")
             },
             confirmButton = {
                 TextButton(
@@ -128,6 +131,8 @@ fun StudyBackupSection(manager: StudyBackupManager) {
                                     stream.use(manager::restoreFrom)
                                 }
                                 status = "Restore complete: ${summary.totalRecords} personal-study records."
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 error = true
                                 status = failure.message ?: "Backup could not be restored."
