@@ -487,6 +487,20 @@ class StudyBackupManager(private val database: AppDatabase) {
             return count
         }
 
+        // FilterInputStream.skip() delegates directly to the wrapped stream and
+        // would otherwise bypass the byte limit. Route skips through bounded reads.
+        override fun skip(byteCount: Long): Long {
+            if (byteCount <= 0L) return 0L
+            val buffer = ByteArray(minOf(8 * 1024L, byteCount).toInt())
+            var skipped = 0L
+            while (skipped < byteCount) {
+                val count = read(buffer, 0, minOf(buffer.size.toLong(), byteCount - skipped).toInt())
+                if (count < 0) break
+                skipped += count
+            }
+            return skipped
+        }
+
         private fun account(count: Int) {
             bytesRead += count
             if (bytesRead > MAX_BACKUP_BYTES) {
