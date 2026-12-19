@@ -383,4 +383,158 @@ class StudyBackupManagerTest {
         }
     }
 
+
+    @Test
+    fun remainingPersonalDataTablesRoundTripWithStableValues() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            val targetInput = StudyTargetInput(
+                targetKey = "kjv-native:John:3:16",
+                targetType = "passage",
+                referenceSnapshot = "John 3:16",
+                textSnapshot = "For God so loved the world"
+            )
+            repository.createNote(targetInput, "Round-trip fixture", "Preserve every personal record.")
+            val targetId = checkNotNull(db.studyTargetDao().byKey(targetInput.targetKey)).id
+            val secondTargetId = db.studyTargetDao().insert(
+                StudyTargetEntity(
+                    targetKey = "kjv-native:John:3:17",
+                    targetType = "passage",
+                    referenceSnapshot = "John 3:17",
+                    textSnapshot = "For God sent not his Son"
+                )
+            )
+            assertTrue(secondTargetId > 0L)
+
+            val tagId = db.tagDao().insert(
+                TagEntity(
+                    stableId = "test:salvation",
+                    name = "Salvation",
+                    normalizedName = "salvation",
+                    colorHex = "#336699",
+                    createdAt = 100L,
+                    updatedAt = 101L
+                )
+            )
+            assertTrue(tagId > 0L)
+            val assignmentId = db.tagAssignmentDao().insert(
+                TagAssignmentEntity(
+                    targetId = targetId,
+                    tagId = tagId,
+                    createdAt = 102L
+                )
+            )
+            assertTrue(assignmentId > 0L)
+
+            val sessionId = repository.createSession("Round-trip workspace", targetInput)
+            db.historyDao().insertEvent(
+                ReadingEventEntity(
+                    targetId = targetId,
+                    bookIndexSnapshot = 42,
+                    bookNameSnapshot = "John",
+                    chapterLabel = "3",
+                    openedAt = 103L,
+                    closedAt = 104L,
+                    durationMillis = 1000L
+                )
+            )
+            db.personalRelationshipDao().insert(
+                PersonalRelationshipEntity(
+                    relationshipId = "relationship-round-trip",
+                    sourceTargetId = targetId,
+                    targetTargetId = secondTargetId,
+                    relationshipType = "supports",
+                    note = "Explicitly user-authored relationship.",
+                    createdAt = 105L,
+                    updatedAt = 106L
+                )
+            )
+            db.studyWorkspaceStateDao().upsert(
+                StudyWorkspaceStateEntity(
+                    sessionId = sessionId,
+                    activeDestination = "explore",
+                    activeEditionId = "test-edition",
+                    exploreView = "graph",
+                    searchQuery = "love",
+                    searchScope = "all",
+                    searchOpen = true,
+                    inspectorTargetId = secondTargetId,
+                    inspectorExpanded = true,
+                    updatedAt = 107L
+                )
+            )
+            db.readingPositionDao().upsert(
+                ReadingPositionEntity(
+                    editionId = "test-edition",
+                    scopeKey = "default",
+                    targetId = targetId,
+                    readingMode = "both",
+                    scrollOffset = 123.5f,
+                    updatedAt = 108L
+                )
+            )
+
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            val exported = manager.exportTo(output)
+            assertEquals(1, exported.tableCounts.getValue("tag_assignments"))
+            assertEquals(1, exported.tableCounts.getValue("reading_events"))
+            assertEquals(1, exported.tableCounts.getValue("personal_relationships"))
+            assertEquals(1, exported.tableCounts.getValue("study_workspace_states"))
+            assertEquals(1, exported.tableCounts.getValue("reading_positions"))
+
+            val sqlite = db.openHelper.writableDatabase
+            listOf(
+                "reading_positions",
+                "study_workspace_states",
+                "personal_relationships",
+                "reading_events",
+                "tag_assignments"
+            ).forEach { table -> sqlite.execSQL("DELETE FROM `$table`") }
+
+            val restored = manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
+            assertEquals(exported.tableCounts, restored.tableCounts)
+
+            assertEquals(
+                assignmentId,
+                db.tagAssignmentDao().let { dao ->
+                    val cursor = sqlite.query("SELECT id FROM tag_assignments")
+                    cursor.use { assertTrue(it.moveToFirst()); it.getLong(0) }
+                }
+            )
+            sqlite.query("SELECT id, targetId, bookNameSnapshot, chapterLabel, durationMillis FROM reading_events")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(targetId, cursor.getLong(1))
+                    assertEquals("John", cursor.getString(2))
+                    assertEquals("3", cursor.getString(3))
+                    assertEquals(1000L, cursor.getLong(4))
+                }
+            val relationship = checkNotNull(
+                db.personalRelationshipDao().byId("relationship-round-trip")
+            )
+            assertEquals(targetId, relationship.sourceTargetId)
+            assertEquals(secondTargetId, relationship.targetTargetId)
+            assertEquals("supports", relationship.relationshipType)
+            val workspace = db.studyWorkspaceStateDao().stateFlow(sessionId).first()
+            assertEquals("explore", workspace?.activeDestination)
+            assertEquals("graph", workspace?.exploreView)
+            assertEquals(secondTargetId, db.studyWorkspaceStateDao().inspectorTargetId(sessionId))
+            val position = checkNotNull(db.readingPositionDao().byScope("test-edition", "default"))
+            assertEquals(targetId, position.targetId)
+            assertEquals("both", position.readingMode)
+            assertEquals(123.5f, position.scrollOffset, 0.001f)
+
+            sqlite.query("PRAGMA foreign_key_check").use { cursor ->
+                assertTrue("All restored personal-data foreign keys must remain valid", !cursor.moveToFirst())
+            }
+        } finally {
+            db.close()
+        }
+    }
+
 }
