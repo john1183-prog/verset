@@ -313,6 +313,45 @@ class StudyBackupManagerTest {
     }
 
     @Test
+    fun diskBackedRestoreUsesAndCleansPrivateDatabaseStagingDirectory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "restore-disk-${System.nanoTime()}.db"
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repository = StudyRepository(db)
+            repository.createNote(
+                title = "Disk-backed note",
+                body = "The staging database must share private app storage."
+            )
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+
+            val liveDatabasePath = db.openHelper.writableDatabase.path
+            assertTrue("The test must use a file-backed database", liveDatabasePath != ":memory:")
+            val databaseDirectory = File(liveDatabasePath).absoluteFile.parentFile
+            val stagingDirectory = File(databaseDirectory, "verseweb-restore-staging")
+            val initialFiles = stagingDirectory.list()?.toSet() ?: emptySet<String>()
+
+            val invalidBackup = output.toByteArray() + " trailing".toByteArray(Charsets.UTF_8)
+            val failure = runCatching {
+                manager.restoreFrom(ByteArrayInputStream(invalidBackup))
+            }
+            assertTrue("Malformed restore must fail", failure.isFailure)
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet<String>())
+
+            manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
+            assertEquals(initialFiles, stagingDirectory.list()?.toSet() ?: emptySet<String>())
+            assertEquals("Disk-backed note", repository.notesFlow().first().single().title)
+        } finally {
+            db.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
     fun stagingFilesAreRemovedAfterSuccessfulAndFailedRestore() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
