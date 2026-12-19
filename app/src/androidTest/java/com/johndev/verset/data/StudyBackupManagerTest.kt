@@ -405,7 +405,9 @@ class StudyBackupManagerTest {
                     targetKey = "kjv-native:John:3:17",
                     targetType = "passage",
                     referenceSnapshot = "John 3:17",
-                    textSnapshot = "For God sent not his Son"
+                    textSnapshot = "For God sent not his Son",
+                    createdAt = 100L,
+                    updatedAt = 101L
                 )
             )
             assertTrue(secondTargetId > 0L)
