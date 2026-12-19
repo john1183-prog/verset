@@ -499,13 +499,10 @@ class StudyBackupManagerTest {
             val restored = manager.restoreFrom(ByteArrayInputStream(output.toByteArray()))
             assertEquals(exported.tableCounts, restored.tableCounts)
 
-            assertEquals(
-                assignmentId,
-                db.tagAssignmentDao().let { dao ->
-                    val cursor = sqlite.query("SELECT id FROM tag_assignments")
-                    cursor.use { assertTrue(it.moveToFirst()); it.getLong(0) }
-                }
-            )
+            sqlite.query("SELECT id FROM tag_assignments").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(assignmentId, cursor.getLong(0))
+            }
             sqlite.query("SELECT id, targetId, bookNameSnapshot, chapterLabel, durationMillis FROM reading_events")
                 .use { cursor ->
                     assertTrue(cursor.moveToFirst())
@@ -515,7 +512,11 @@ class StudyBackupManagerTest {
                     assertEquals(1000L, cursor.getLong(4))
                 }
             val relationship = checkNotNull(
-                db.personalRelationshipDao().byId("relationship-round-trip")
+                db.personalRelationshipDao().find(
+                    targetId,
+                    secondTargetId,
+                    "supports"
+                )
             )
             assertEquals(targetId, relationship.sourceTargetId)
             assertEquals(secondTargetId, relationship.targetTargetId)
