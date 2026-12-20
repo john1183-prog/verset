@@ -565,7 +565,7 @@ class CrossReferencePackTest {
             CrossReferenceLoader.refresh(context, app.db)
             val refreshElapsedMs = SystemClock.elapsedRealtime() - refreshStartedAt
             assertEquals(
-                "An untouched installed graph should pass startup verification",
+                "An untouched installed graph should pass on-demand integrity verification",
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
             )
