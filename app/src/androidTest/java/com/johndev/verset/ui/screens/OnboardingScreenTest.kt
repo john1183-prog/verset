@@ -1,7 +1,7 @@
 package com.johndev.verset.ui.screens
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,7 +25,7 @@ class OnboardingScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Page 1 of 3").assertExists()
+        composeRule.onNodeWithText("Page 1 of 3").assertIsDisplayed()
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Page 2 of 3").assertExists()
         composeRule.onNodeWithText("Back").performClick()
