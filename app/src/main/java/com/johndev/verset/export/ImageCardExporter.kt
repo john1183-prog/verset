@@ -9,6 +9,10 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 /** A named color scheme for exported verse cards. */
 enum class CardTheme(
@@ -106,6 +110,46 @@ object ImageCardExporter {
             throw failure
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * Creates a short-lived cache image for ACTION_SEND. This avoids writing a
+     * second public gallery copy and works on every supported Android version.
+     */
+    fun exportToCache(
+        context: Context,
+        items: List<VerseCardItem>,
+        note: String,
+        tagLabel: String,
+        theme: CardTheme = CardTheme.NAVY_GOLD,
+        font: ImageFont = ImageFont.SANS,
+        align: ImageAlign = ImageAlign.LEFT
+    ): Uri {
+        val directory = File(context.cacheDir, "shared-images")
+        check(directory.isDirectory || directory.mkdirs()) {
+            "Could not prepare temporary image storage."
+        }
+        val expiry = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        directory.listFiles()
+            ?.filter { it.isFile && it.lastModified() < expiry }
+            ?.forEach { it.delete() }
+
+        val file = File(directory, "verseweb-${UUID.randomUUID()}.png")
+        try {
+            FileOutputStream(file).use { output ->
+                check(exportTo(output, items, note, tagLabel, theme, font, align)) {
+                    "No image content was available to export."
+                }
+            }
+            return FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        } catch (failure: Exception) {
+            file.delete()
+            throw failure
         }
     }
 
