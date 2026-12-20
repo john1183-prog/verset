@@ -75,7 +75,8 @@ data class CrossReferencePackStatus(
     val phase: CrossReferencePackPhase = CrossReferencePackPhase.AVAILABLE,
     val processedRows: Int = 0,
     val totalRows: Int = 63_677,
-    val message: String? = null
+    val message: String? = null,
+    val hasResolved: Boolean = false
 ) {
     val isBusy: Boolean
         get() = phase == CrossReferencePackPhase.DOWNLOADING ||
@@ -88,8 +89,11 @@ object CrossReferenceLoadState {
     private val _status = MutableStateFlow(CrossReferencePackStatus())
     val status: StateFlow<CrossReferencePackStatus> = _status.asStateFlow()
 
-    internal fun available(message: String? = null) {
-        _status.value = CrossReferencePackStatus(message = message)
+    internal fun available(message: String? = null, hasResolved: Boolean = true) {
+        _status.value = CrossReferencePackStatus(
+            message = message,
+            hasResolved = hasResolved
+        )
     }
 
     internal fun downloading() {
@@ -127,14 +131,16 @@ object CrossReferenceLoadState {
             phase = CrossReferencePackPhase.INSTALLED,
             processedRows = totalRows,
             totalRows = totalRows,
-            message = "Installed and integrity-checked."
+            message = "Installed and integrity-checked.",
+            hasResolved = true
         )
     }
 
     internal fun failed(message: String) {
         _status.value = CrossReferencePackStatus(
             phase = CrossReferencePackPhase.FAILED,
-            message = message.take(240)
+            message = message.take(240),
+            hasResolved = true
         )
     }
 }
@@ -227,7 +233,8 @@ object CrossReferenceLoader {
                 }
             } catch (cancelled: CancellationException) {
                 CrossReferenceLoadState.available(
-                    "Verification was interrupted. Reopen Explore to retry."
+                    "Verification was interrupted. Reopen Explore to retry.",
+                    hasResolved = false
                 )
                 throw cancelled
             } catch (failure: Exception) {
