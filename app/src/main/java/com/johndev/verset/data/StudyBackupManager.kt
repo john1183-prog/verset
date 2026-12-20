@@ -193,36 +193,42 @@ class StudyBackupManager(private val database: AppDatabase) {
         val reader = JsonReader(InputStreamReader(NonClosingInputStream(BoundedInputStream(input)), decoder))
         reader.isLenient = false
 
-        reader.beginObject()
-        expectName(reader, "format")
-        require(reader.nextString() == FORMAT) {
-            "This is not a VerseWeb study backup."
-        }
-        expectName(reader, "version")
-        require(nextJsonLong(reader) == VERSION.toLong()) {
-            "This backup version is not supported."
-        }
-        expectName(reader, "createdAt")
-        require(nextJsonLong(reader) > 0L) { "Backup timestamp is invalid." }
-        expectName(reader, "tables")
-        reader.beginObject()
+        try {
+            reader.beginObject()
+            expectName(reader, "format")
+            require(reader.nextString() == FORMAT) {
+                "This is not a VerseWeb study backup."
+            }
+            expectName(reader, "version")
+            require(nextJsonLong(reader) == VERSION.toLong()) {
+                "This backup version is not supported."
+            }
+            expectName(reader, "createdAt")
+            require(nextJsonLong(reader) > 0L) { "Backup timestamp is invalid." }
+            expectName(reader, "tables")
+            reader.beginObject()
 
-        for (table in EXPORT_ORDER) {
-            expectName(reader, table)
-            val columns = schemas.getValue(table)
-            val count = readAndStageTable(reader, table, columns, stageDb)
-            counts[table] = count
-        }
+            for (table in EXPORT_ORDER) {
+                expectName(reader, table)
+                val columns = schemas.getValue(table)
+                val count = readAndStageTable(reader, table, columns, stageDb)
+                counts[table] = count
+            }
 
-        require(!reader.hasNext()) {
-            "Backup contains an unsupported or duplicate table."
+            require(!reader.hasNext()) {
+                "Backup contains an unsupported or duplicate table."
+            }
+            reader.endObject()
+            reader.endObject()
+            require(reader.peek() == JsonToken.END_DOCUMENT) {
+                "Backup contains trailing data."
+            }
+
+        } finally {
+            // Close parser/decoder wrappers on every path without taking ownership
+            // of the caller's stream (NonClosingInputStream enforces that contract).
+            reader.close()
         }
-        reader.endObject()
-        reader.endObject()
-        require(reader.peek() == JsonToken.END_DOCUMENT) {
-            "Backup contains trailing data."
-        }
-        reader.close()
     }
 
     private fun readAndStageTable(
