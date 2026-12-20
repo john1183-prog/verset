@@ -8,6 +8,7 @@ import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +21,45 @@ import java.io.SequenceInputStream
 
 @RunWith(AndroidJUnit4::class)
 class StudyBackupManagerTest {
+    @Test
+    fun restoreKeepsCallerOwnedInputStreamOpenOnSuccessAndFailure() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val manager = StudyBackupManager(db)
+            val output = ByteArrayOutputStream()
+            manager.exportTo(output)
+            val validBackup = output.toByteArray()
+
+            val successfulInput = object : ByteArrayInputStream(validBackup) {
+                var wasClosed = false
+                override fun close() {
+                    wasClosed = true
+                    super.close()
+                }
+            }
+            manager.restoreFrom(successfulInput)
+            assertFalse("Restore must not close a caller-owned stream", successfulInput.wasClosed)
+
+            val invalidInput = object : ByteArrayInputStream(
+                validBackup + " trailing".toByteArray(Charsets.UTF_8)
+            ) {
+                var wasClosed = false
+                override fun close() {
+                    wasClosed = true
+                    super.close()
+                }
+            }
+            val failure = runCatching { manager.restoreFrom(invalidInput) }
+            assertTrue("Malformed input must fail", failure.isFailure)
+            assertFalse("Failed restore must not close a caller-owned stream", invalidInput.wasClosed)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test
     fun personalStudyRecordsRoundTripWithoutChangingStableIds() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
