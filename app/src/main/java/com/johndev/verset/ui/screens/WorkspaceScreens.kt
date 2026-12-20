@@ -132,7 +132,11 @@ fun ExploreScreen(
     // The process-wide status prevents repeating the expensive digest check on
     // every recomposition or return to this screen.
     LaunchedEffect(app) {
-        if (app != null && crossReferenceStatus.phase == CrossReferencePackPhase.AVAILABLE) {
+        if (
+            app != null &&
+            crossReferenceStatus.phase == CrossReferencePackPhase.AVAILABLE &&
+            !crossReferenceStatus.hasResolved
+        ) {
             try {
                 CrossReferenceLoader.refresh(context.applicationContext, app.db)
             } catch (cancelled: CancellationException) {
