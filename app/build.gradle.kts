@@ -13,15 +13,7 @@ android {
     compileSdk = 35
 
     signingConfigs {
-        getByName("debug") {
-            // Committed keystore (app/debug.keystore) so every build — including every
-            // CI run on a fresh GitHub Actions VM — produces the same SHA-1/SHA-256.
-            // This keeps debug APK signatures stable across CI runs and test devices.
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+        // Debug builds use the Android SDK's local debug key; never commit signing keys.
         // Release signing is intentionally NOT hardcoded. It's read from Gradle
         // properties that only exist when explicitly passed in (via -P flags), which
         // release.yml does using GitHub Secrets (RELEASE_STORE_FILE points at a keystore
