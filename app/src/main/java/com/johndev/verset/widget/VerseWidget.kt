@@ -40,7 +40,7 @@ class VerseWidget : GlanceAppWidget() {
             ) {
                 if (picked == null) {
                     Text(
-                        text = "Open Verset and tag a verse to see it here.",
+                        text = "Open VerseWeb and tag a verse to see it here.",
                         style = TextStyle(color = textColor, fontSize = 13.sp)
                     )
                 } else {
