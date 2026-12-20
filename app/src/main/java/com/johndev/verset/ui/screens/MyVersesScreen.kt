@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import android.os.Build
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     var exportDraft by remember { mutableStateOf<ExportDraft?>(null) }
     var pdfExportRequest by remember { mutableStateOf<PdfExportRequest?>(null) }
     var pendingPdfExport by remember { mutableStateOf<Pair<PdfExportRequest, PdfTheme>?>(null) }
+    var pendingImageExport by remember { mutableStateOf<ExportDraft?>(null) }
     var multiExportRequest by remember { mutableStateOf<MultiExportRequest?>(null) }
 
     // Selection mode lets you pick several saved verses and export them together as one
@@ -78,6 +80,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     }
 
     var isExporting by remember { mutableStateOf(false) }
+    var exportProgressLabel by remember { mutableStateOf("Preparing export…") }
     var isPreparingAllVersesExport by remember { mutableStateOf(false) }
 
     val pdfExportLauncher = rememberLauncherForActivityResult(
@@ -88,6 +91,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
         if (uri != null && pending != null) {
             scope.launch {
                 isExporting = true
+                exportProgressLabel = "Generating your PDF…"
                 try {
                     withContext(Dispatchers.IO) {
                         val output = context.contentResolver.openOutputStream(uri)
@@ -106,6 +110,77 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                 } finally {
                     isExporting = false
                 }
+            }
+        }
+    }
+
+    val imageExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val draft = pendingImageExport
+        pendingImageExport = null
+        if (uri != null && draft != null) {
+            scope.launch {
+                isExporting = true
+                exportProgressLabel = "Generating your image…"
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the selected image destination.")
+                        output.use {
+                            check(
+                                ImageCardExporter.exportTo(
+                                    it, draft.items, draft.note, draft.tagLabel,
+                                    draft.theme, draft.font, draft.align
+                                )
+                            ) { "No image content was available to export." }
+                        }
+                    }
+                    snackbarHostState.showSnackbar("Image saved.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    snackbarHostState.showSnackbar(
+                        failure.message ?: "Image export failed. Choose another destination and retry."
+                    )
+                } finally {
+                    isExporting = false
+                    exitSelection()
+                }
+            }
+        }
+    }
+
+    fun runImageExport(draft: ExportDraft) {
+        if (Build.VERSION.SDK_INT < 29) {
+            pendingImageExport = draft
+            imageExportLauncher.launch(ImageCardExporter.suggestedFileName(draft.tagLabel))
+            return
+        }
+
+        scope.launch {
+            isExporting = true
+            exportProgressLabel = "Generating your image…"
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    ImageCardExporter.export(
+                        context, draft.items, draft.note, draft.tagLabel,
+                        draft.theme, draft.font, draft.align
+                    ) != null
+                }
+                snackbarHostState.showSnackbar(
+                    if (saved) "Saved image to Pictures/VerseWeb."
+                    else "Image export failed."
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                snackbarHostState.showSnackbar(
+                    failure.message ?: "Image export failed. Try another destination."
+                )
+            } finally {
+                isExporting = false
+                exitSelection()
             }
         }
     }
@@ -484,15 +559,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                     onDismiss = { exportDraft = null },
                     onExport = { edited ->
                         exportDraft = null
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                ImageCardExporter.export(
-                                    context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                                ) != null
-                            }
-                            snackbarHostState.showSnackbar(if (ok) "Saved image to Pictures/Verset" else "Export failed")
-                            exitSelection()
-                        }
+                        runImageExport(edited)
                     }
                 )
             }
@@ -515,7 +582,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(16.dp))
-                            Text("Generating your PDF, this may take a moment.")
+                            Text(exportProgressLabel)
                         }
                     },
                     confirmButton = {}
