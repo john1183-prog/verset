@@ -1,5 +1,7 @@
 package com.johndev.verset.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import com.johndev.verset.export.ImageAlign
 import com.johndev.verset.export.ImageCardExporter
 import com.johndev.verset.export.ImageFont
 import com.johndev.verset.export.PdfExporter
+import com.johndev.verset.export.PdfTheme
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
 import kotlinx.coroutines.CancellationException
@@ -59,6 +62,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     var themePickerFor by remember { mutableStateOf<VerseTagEntry?>(null) }
     var exportDraft by remember { mutableStateOf<ExportDraft?>(null) }
     var pdfExportRequest by remember { mutableStateOf<PdfExportRequest?>(null) }
+    var pendingPdfExport by remember { mutableStateOf<Pair<PdfExportRequest, PdfTheme>?>(null) }
     var multiExportRequest by remember { mutableStateOf<MultiExportRequest?>(null) }
 
     // Selection mode lets you pick several saved verses and export them together as one
@@ -76,15 +80,39 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     var isExporting by remember { mutableStateOf(false) }
     var isPreparingAllVersesExport by remember { mutableStateOf(false) }
 
-    fun runPdfExport(request: PdfExportRequest, theme: com.johndev.verset.export.PdfTheme) {
-        scope.launch {
-            isExporting = true
-            val ok = withContext(Dispatchers.IO) {
-                PdfExporter.export(context, request.title, request.entries, theme) != null
+    val pdfExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val pending = pendingPdfExport
+        pendingPdfExport = null
+        if (uri != null && pending != null) {
+            scope.launch {
+                isExporting = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the selected PDF destination.")
+                        output.use {
+                            PdfExporter.export(it, pending.first.title, pending.first.entries, pending.second)
+                        }
+                    }
+                    snackbarHostState.showSnackbar("PDF saved.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    snackbarHostState.showSnackbar(
+                        failure.message ?: "PDF export failed. Choose another destination and retry."
+                    )
+                } finally {
+                    isExporting = false
+                }
             }
-            isExporting = false
-            snackbarHostState.showSnackbar(if (ok) "Saved PDF to Downloads/Verset" else "Export failed")
         }
+    }
+
+    fun runPdfExport(request: PdfExportRequest, theme: PdfTheme) {
+        pendingPdfExport = request to theme
+        pdfExportLauncher.launch(PdfExporter.suggestedFileName(request.title))
     }
 
     fun beginExport(entry: VerseTagEntry, tagLabel: String, theme: com.johndev.verset.export.CardTheme) {
