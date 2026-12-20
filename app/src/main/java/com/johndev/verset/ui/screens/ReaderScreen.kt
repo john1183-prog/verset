@@ -617,7 +617,12 @@ fun ReaderScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).padding(horizontal = 16.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .widthIn(max = 760.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = 16.dp)
                 ) {
                     itemsIndexed(verses, key = { _, v -> v.id }) { index, verse ->
                         if (continuousReading && (index == 0 || verses[index - 1].chapter != verse.chapter)) {
