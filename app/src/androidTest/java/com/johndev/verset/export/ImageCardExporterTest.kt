@@ -2,6 +2,7 @@ package com.johndev.verset.export
 
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,6 +47,27 @@ class ImageCardExporterTest {
         assertEquals('P'.code, bytes[1].toInt().toChar().code)
         val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) {
             "The exported PNG should decode"
+        }
+        assertEquals(1080, bitmap.width)
+        assertEquals(1350, bitmap.height)
+        bitmap.recycle()
+    }
+
+    @Test
+    fun cacheShareExportReturnsReadableScopedContentUri() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uri = ImageCardExporter.exportToCache(
+            context = context,
+            items = listOf(VerseCardItem("John 3:16", "For God so loved the world.")),
+            note = "",
+            tagLabel = "Shared",
+            theme = CardTheme.NAVY_GOLD
+        )
+
+        assertEquals("content", uri.scheme)
+        val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) {
+            "The shared content URI must expose a valid PNG."
         }
         assertEquals(1080, bitmap.width)
         assertEquals(1350, bitmap.height)
