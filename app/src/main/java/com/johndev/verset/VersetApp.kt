@@ -20,14 +20,26 @@ class VersetApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // The old Room v3 database is intentionally retired, not migrated.
-        LegacyDatabaseCleanup.deleteLegacyDatabase(this)
+        // Room's builder is lazy: constructing the singleton does not open or scan
+        // the database. Keep it available immediately, but defer disk work below.
         db = AppDatabase.get(this)
 
-        // Cancel any periodic work scheduled by an older app installation.
-        SyncWorker.cancel(this)
-
         applicationScope.launch {
+            // Neither legacy-file deletion nor WorkManager's cancellation path
+            // belongs on the main thread. They are independent of first-frame UI.
+            try {
+                LegacyDatabaseCleanup.deleteLegacyDatabase(this@VersetApp)
+            } catch (error: Exception) {
+                Log.w("VersetApp", "Legacy database cleanup failed", error)
+            }
+
+            try {
+                // Cancel periodic work scheduled by older app installations.
+                SyncWorker.cancel(this@VersetApp)
+            } catch (error: Exception) {
+                Log.w("VersetApp", "Legacy sync cleanup failed", error)
+            }
+
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db)
             } catch (error: Exception) {
