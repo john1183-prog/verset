@@ -118,7 +118,7 @@ jobs:
       - name: Run focused instrumentation tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          TEST_CLASS_ARGUMENT: ${{ github.ref == 'refs/heads/redesign/database-v2' && github.event_name == 'push' && '-Pandroid.testInstrumentationRunnerArguments.class=com.johndev.verset.data.StudyBackupManagerTest,com.johndev.verset.export.PdfExporterTest,com.johndev.verset.export.ImageCardExporterTest' || '' }}
+          TEST_CLASS_ARGUMENT: ${{ github.ref == 'refs/heads/redesign/database-v2' && github.event_name == 'push' && '-Pandroid.testInstrumentationRunnerArguments.class=com.johndev.verset.data.StudyBackupManagerTest,com.johndev.verset.export.PdfExporterTest,com.johndev.verset.export.ImageCardExporterTest,com.johndev.verset.ui.screens.OnboardingScreenTest' || '' }}
         with:
           api-level: 35
           arch: x86_64
