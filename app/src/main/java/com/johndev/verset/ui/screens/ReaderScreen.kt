@@ -575,7 +575,7 @@ fun ReaderScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
-                        Text("Setting up your Bible for the first time…", style = MaterialTheme.typography.bodyMedium)
+                        Text("Checking your local Bible data…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             } else if (bibleLoadError != null) {
