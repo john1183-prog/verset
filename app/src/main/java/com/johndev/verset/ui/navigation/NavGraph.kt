@@ -3,6 +3,7 @@ package com.johndev.verset.ui.navigation
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
@@ -59,7 +60,7 @@ private val tabs = listOf(
     Tab("explore", "Explore", Icons.Filled.Explore),
     Tab("reader", "Read", Icons.Filled.MenuBook),
     Tab("library", "Library", Icons.Filled.LibraryBooks),
-    Tab("my_study", "My Study", Icons.Filled.MenuBook)
+    Tab("my_study", "My Study", Icons.Filled.Bookmark
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
