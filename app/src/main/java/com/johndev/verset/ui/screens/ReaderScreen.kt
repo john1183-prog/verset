@@ -1068,7 +1068,7 @@ private fun WordListSheet(
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
             )
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                items(words) { word ->
+                items(words, key = { it.lowercase(Locale.ROOT) }) { word ->
                     TextButton(
                         onClick = { onSelectWord(word) },
                         modifier = Modifier.fillMaxWidth()
