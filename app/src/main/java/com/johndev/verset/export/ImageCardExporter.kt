@@ -44,7 +44,7 @@ data class VerseCardItem(val reference: String, val verseText: String)
 
 /**
  * Renders one or more verses as a shareable 1080x1350 image (Instagram-portrait
- * friendly) and saves it to the Pictures/Verset gallery folder.
+ * friendly). Android 10+ saves to Pictures/VerseWeb; older versions use the document picker.
  *
  * Content is passed in as plain strings rather than DB entities directly, so the
  * caller can let the user edit the text/font/alignment before export without
@@ -90,16 +90,17 @@ object ImageCardExporter {
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VerseWeb")
             }
-            uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            val createdUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("Could not create an image in Pictures.")
-            val output = resolver.openOutputStream(uri)
+            uri = createdUri
+            val output = resolver.openOutputStream(createdUri)
                 ?: error("Could not open the image destination.")
             output.use {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) {
                     "Could not encode the verse image."
                 }
             }
-            return uri
+            return createdUri
         } catch (failure: Exception) {
             uri?.let { resolver.delete(it, null, null) }
             throw failure
