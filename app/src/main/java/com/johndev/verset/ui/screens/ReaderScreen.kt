@@ -846,21 +846,32 @@ fun ReaderScreen(
                 val selected = verses.filter { selectedVerseIds.contains(it.id) }
                 multiExportDraft = null
                 scope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        ImageCardExporter.export(
-                            context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                        )
-                    }
-                    if (uri != null) {
+                    try {
+                        val uri = withContext(Dispatchers.IO) {
+                            ImageCardExporter.exportToCache(
+                                context, edited.items, edited.note, edited.tagLabel,
+                                edited.theme, edited.font, edited.align
+                            )
+                        }
                         val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "image/png"
                             putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newUri(
+                                context.contentResolver, "VerseWeb verse image", uri
+                            )
                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(android.content.Intent.createChooser(shareIntent, "Share verse image"))
+                        autoTagSelected(selected)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.widget.Toast.makeText(
+                            context, "Could not prepare the verse image to share.", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    } finally {
+                        exitSelection()
                     }
-                    autoTagSelected(selected)
-                    exitSelection()
                 }
             }
         )
@@ -986,20 +997,30 @@ private fun VerseActionMenu(
                 exportDraft = null
                 onDismiss()
                 scope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        ImageCardExporter.export(
-                            context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                        )
-                    }
-                    if (uri != null) {
+                    try {
+                        val uri = withContext(Dispatchers.IO) {
+                            ImageCardExporter.exportToCache(
+                                context, edited.items, edited.note, edited.tagLabel,
+                                edited.theme, edited.font, edited.align
+                            )
+                        }
                         val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "image/png"
                             putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newUri(
+                                context.contentResolver, "VerseWeb verse image", uri
+                            )
                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(android.content.Intent.createChooser(shareIntent, "Share verse image"))
+                        autoTagIfEnabled()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.widget.Toast.makeText(
+                            context, "Could not prepare the verse image to share.", android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
-                    autoTagIfEnabled()
                 }
             }
         )
