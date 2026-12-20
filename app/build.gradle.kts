@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 ksp {
@@ -10,7 +11,7 @@ ksp {
 
 android {
     namespace = "com.johndev.verset"
-    compileSdk = 35
+    compileSdk = 36
 
     signingConfigs {
         // Debug builds use the Android SDK's local debug key; never commit signing keys.
@@ -35,7 +36,7 @@ android {
     defaultConfig {
         applicationId = "com.johndev.verset"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -62,9 +63,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
     }
 
     packaging {
