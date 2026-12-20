@@ -231,7 +231,7 @@ fun ExploreScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "Optional 4.9 MB download. Install once to browse 63,676 source phrase records and 305,891 directed cross-reference links offline.",
+                        "Optional 4.9 MB download. The installed database occupied about 258 MiB in CI measurements; actual storage use varies by device. Includes 63,676 source phrase records and 305,891 directed links, available offline after installation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
