@@ -45,10 +45,11 @@ class ImageCardExporterTest {
         assertTrue("PNG output should not be empty", bytes.size > 1_000)
         assertEquals(0x89, bytes[0].toInt() and 0xff)
         assertEquals('P'.code, bytes[1].toInt().toChar().code)
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        assertTrue("The exported PNG should decode", bitmap != null)
-        assertEquals(1080, requireNotNull(bitmap).width)
-        assertEquals(1350, requireNotNull(bitmap).height)
+        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) {
+            "The exported PNG should decode"
+        }
+        assertEquals(1080, bitmap.width)
+        assertEquals(1350, bitmap.height)
         bitmap.recycle()
     }
 
