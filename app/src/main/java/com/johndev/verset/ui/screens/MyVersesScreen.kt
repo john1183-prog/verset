@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.Tag
@@ -606,6 +609,7 @@ internal data class MultiExportRequest(
 private fun SingleChoiceSegment(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     Row(
         Modifier
+            .selectableGroup()
             .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
             .padding(4.dp)
     ) {
@@ -613,7 +617,11 @@ private fun SingleChoiceSegment(options: List<String>, selectedIndex: Int, onSel
             val selected = i == selectedIndex
             Box(
                 Modifier
-                    .clickable { onSelect(i) }
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(i) }
+                    )
                     .background(
                         if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
                         androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
