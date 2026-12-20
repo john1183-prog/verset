@@ -60,7 +60,7 @@ private val tabs = listOf(
     Tab("explore", "Explore", Icons.Filled.Explore),
     Tab("reader", "Read", Icons.Filled.MenuBook),
     Tab("library", "Library", Icons.Filled.LibraryBooks),
-    Tab("my_study", "My Study", Icons.Filled.Bookmark
+    Tab("my_study", "My Study", Icons.Filled.Bookmark)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
