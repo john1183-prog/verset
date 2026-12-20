@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ImageCardExporterTest {
@@ -65,13 +66,17 @@ class ImageCardExporterTest {
         )
 
         assertEquals("content", uri.scheme)
-        val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
-        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) {
-            "The shared content URI must expose a valid PNG."
+        try {
+            val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+            val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) {
+                "The shared content URI must expose a valid PNG."
+            }
+            assertEquals(1080, bitmap.width)
+            assertEquals(1350, bitmap.height)
+            bitmap.recycle()
+        } finally {
+            File(context.cacheDir, "shared-images").deleteRecursively()
         }
-        assertEquals(1080, bitmap.width)
-        assertEquals(1350, bitmap.height)
-        bitmap.recycle()
     }
 
     @Test
