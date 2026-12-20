@@ -253,7 +253,8 @@ fun ExploreScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                         CrossReferencePackPhase.VERIFYING -> Text(
-                            "Verifying SHA-256 and upstream Git blob checksums…",
+                            crossReferenceStatus.message
+                                ?: "Verifying resource checksums and stored content…",
                             style = MaterialTheme.typography.bodySmall
                         )
                         CrossReferencePackPhase.INSTALLING -> Text(
