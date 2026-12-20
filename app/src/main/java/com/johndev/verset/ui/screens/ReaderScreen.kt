@@ -619,8 +619,8 @@ fun ReaderScreen(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
                         .widthIn(max = 760.dp)
+                        .fillMaxWidth()
                         .align(Alignment.CenterHorizontally)
                         .padding(horizontal = 16.dp)
                 ) {
