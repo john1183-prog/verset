@@ -45,6 +45,17 @@ jobs:
             exit 1
           fi
           printf 'ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=%s\n' "$keystore_path" >> "$GITHUB_ENV"
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "::error::Run releases from a version tag, not a branch."
+            exit 1
+          fi
+          version_name="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag must be vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+            exit 1
+          fi
+          printf 'ORG_GRADLE_PROJECT_APP_VERSION_NAME=%s\n' "$version_name" >> "$GITHUB_ENV"
+          printf 'ORG_GRADLE_PROJECT_APP_VERSION_CODE=%s\n' "$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
       - name: Build release AAB
         env:
@@ -53,6 +64,9 @@ jobs:
           ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          : "${ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD:?Missing RELEASE_STORE_PASSWORD secret}"
+          : "${ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS secret}"
+          : "${ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD secret}"
           gradle bundleRelease --stacktrace
 
       - name: Clean up keystore

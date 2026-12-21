@@ -66,15 +66,23 @@ The resource metadata identifies MIT as the licence of the structured upstream d
 
 ## 5. Territory-specific rights warning
 
-The UK treatment of the Authorized (King James) Version is distinct from ordinary public-domain assumptions. Cambridge University Press states that rights in the Authorized Version are vested in the Crown and administered in the UK by Cambridge as the Crown's patentee under Royal Letters Patent. Its published rights notice says permission is required for uses outside the stated limited exceptions.
+The UK treatment of the Authorized (King James) Version is distinct from ordinary public-domain assumptions. Cambridge University Press states that rights in the Authorized Version are vested in the Crown and administered in the UK by Cambridge as the Crown's patentee under Royal Letters Patent.
 
-The UK government's copyright notice also states that the right to print, publish and distribute the King James Bible is licensed by the Crown to publishers under letters patent.
+The UK National Archives' *Centenary of Statutory Crown Copyright* timeline states that the King James Bible is protected by royal prerogative **in the UK only** and that the text is out of copyright elsewhere in the world. GOV.UK separately confirms that the Crown licenses the right to print, publish and distribute the King James Bible in the UK under letters patent.
+
+For Nigeria, the Copyright Act 2022:
+- Section 8 addresses copyright protection by reference to international agreements.
+- Section 19(1)(a) sets the usual term for literary works at 70 years after the end of the year in which the author dies.
+
+Read together with the National Archives' territorial statement, these primary sources support treating the underlying 1611 Authorized Version text as public domain in Nigeria, while retaining a conservative release gate for legal review of the exact bundled edition and dataset provenance. This is a documented research conclusion, not a legal opinion. The MIT licence applies to the upstream structured dataset and does not itself grant rights in the underlying biblical text.
 
 Primary references:
-- [Cambridge University Press KJV copyright notice](https://assets.cambridge.org/97805211/63347/copyright/9780521163347_copyright_info.pdf)
-- [GOV.UK: Copyright notice, duration of copyright term](https://www.gov.uk/government/publications/copyright-notice-duration-of-copyright-term/copyright-notice-duration-of-copyright-term)
+- [UK National Archives: Centenary of Statutory Crown Copyright](https://cdn.nationalarchives.gov.uk/documents/centenary-crown-copyright-timeline.pdf), section on the Book of Common Prayer and King James Bible.
+- [Nigeria Copyright Act 2022, official gazette](https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf), sections 8 and 19.
+- [Cambridge University Press KJV copyright notice](https://assets.cambridge.org/97805211/63347/copyright/9780521163347_copyright_info.pdf).
+- [GOV.UK: Copyright notice, duration of copyright term](https://www.gov.uk/government/publications/copyright-notice-duration-of-copyright-term/copyright-notice-duration-of-copyright-term).
 
-This is a UK-specific warning. It must not be generalized to Nigeria or any other country. The copyright position in other distribution markets has not been assessed here.
+This conclusion must not be generalized to the UK. Other intended distribution markets still require jurisdiction-specific review.
 
 ## 6. Production release requirements
 

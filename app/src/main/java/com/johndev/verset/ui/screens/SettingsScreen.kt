@@ -8,6 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.data.StudyBackupManager
 
@@ -36,7 +38,8 @@ fun SettingsScreen(
             onValueChange = { fontScale = it },
             onValueChangeFinished = { prefs.fontScale = fontScale },
             valueRange = 0.8f..1.6f,
-            steps = 7
+            steps = 7,
+            modifier = Modifier.semantics { contentDescription = "Reader text size" }
         )
         Card(Modifier.fillMaxWidth()) {
             Text(
@@ -48,7 +51,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Follow system theme", Modifier.weight(1f))
-            Switch(checked = followSystem, onCheckedChange = {
+            Switch(checked = followSystem, modifier = Modifier.semantics { contentDescription = "Follow system theme" }, onCheckedChange = {
                 followSystem = it
                 onDarkModeChange(it, darkMode)
             })
@@ -56,7 +59,7 @@ fun SettingsScreen(
         if (!followSystem) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Dark mode", Modifier.weight(1f))
-                Switch(checked = darkMode, onCheckedChange = {
+                Switch(checked = darkMode, modifier = Modifier.semantics { contentDescription = "Dark mode" }, onCheckedChange = {
                     darkMode = it
                     onDarkModeChange(false, it)
                 })
@@ -77,7 +80,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
-            Switch(checked = autoTagOnShare, onCheckedChange = {
+            Switch(checked = autoTagOnShare, modifier = Modifier.semantics { contentDescription = "Auto-tag shared verses" }, onCheckedChange = {
                 autoTagOnShare = it
                 prefs.autoTagOnShare = it
             })

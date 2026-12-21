@@ -42,6 +42,16 @@ class ReleaseWorkflowSecurityTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, workflow)
 
+    def test_release_requires_semver_tag_and_exports_version_properties(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then', workflow)
+        self.assertIn('version_name="${GITHUB_REF_NAME#v}"', workflow)
+        self.assertIn("ORG_GRADLE_PROJECT_APP_VERSION_NAME=%s", workflow)
+        self.assertIn("ORG_GRADLE_PROJECT_APP_VERSION_CODE=%s", workflow)
+        self.assertIn('findProperty("APP_VERSION_CODE")', gradle)
+        self.assertIn('findProperty("APP_VERSION_NAME")', gradle)
+
     def test_release_workflow_does_not_pass_secrets_as_gradle_arguments(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertNotRegex(workflow, r"-PRELEASE_(?:STORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)=")
