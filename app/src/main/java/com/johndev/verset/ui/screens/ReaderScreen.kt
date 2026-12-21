@@ -1416,7 +1416,6 @@ private fun CrossReferenceSheet(
                         HorizontalDivider()
                     }
                 }
-            } 
                 }
             }
 
