@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Test
+import java.util.Locale
 
 class ReferenceParserTest {
     private val books = listOf(
@@ -48,6 +49,18 @@ class ReferenceParserTest {
         assertNull(parseReference("Genesis 51", books))
         assertNull(parseReference("John 22", books))
         assertNull(parseReference("John 3:0", books))
+    }
+
+    @Test
+    fun bookMatchingIsIndependentOfDefaultLocale() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val result = requireNotNull(parseReference("PHI 1:1", books))
+            assertEquals("Philippians", result.book.name)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test
