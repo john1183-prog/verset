@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.Verse
 import kotlinx.coroutines.CancellationException
+import java.util.Locale
 
 /**
  * Hierarchical search panel — replaces the previous flat search flow with a
@@ -69,8 +70,8 @@ fun SearchPanel(
     var level by remember { mutableStateOf<SearchLevel>(SearchLevel.Books) }
     val filteredBooks = remember(query, books) {
         if (query.isBlank()) books
-        else books.filter { it.name.lowercase().startsWith(query.trim().lowercase()) }
-            .ifEmpty { books.filter { query.trim().lowercase() in it.name.lowercase() } }
+        else books.filter { it.name.lowercase(Locale.ROOT).startsWith(query.trim().lowercase(Locale.ROOT)) }
+            .ifEmpty { books.filter { query.trim().lowercase(Locale.ROOT) in it.name.lowercase(Locale.ROOT) } }
     }
 
     // If query changes, reset to books level — lets typing "psa" jump back to books
@@ -129,11 +130,12 @@ fun SearchPanel(
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
-                        Row(
-                            Modifier
+                        FlowRow(
+                            modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             filteredBooks.forEach { book ->
                                 SuggestionChip(
@@ -183,7 +185,7 @@ fun SearchPanel(
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         if (searchCorrections.isNotEmpty()) {
                             val correctedQuery = query.trim().split(Regex("\\s+"))
-                                .joinToString(" ") { searchCorrections[it.lowercase()] ?: it }
+                                .joinToString(" ") { searchCorrections[it.lowercase(Locale.ROOT)] ?: it }
                             Text(
                                 "No exact match — showing results for \"$correctedQuery\"",
                                 style = MaterialTheme.typography.labelMedium,

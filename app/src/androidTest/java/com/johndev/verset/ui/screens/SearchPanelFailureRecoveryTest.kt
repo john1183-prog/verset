@@ -1,10 +1,15 @@
 package com.johndev.verset.ui.screens
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.Verse
@@ -12,11 +17,63 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 class SearchPanelFailureRecoveryTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun shortBookSuggestionsWrapInsteadOfClippingOnNarrowScreens() {
+        val books = listOf(
+            BookMeta(0, "Joshua", "OT", 24),
+            BookMeta(1, "Job", "OT", 42),
+            BookMeta(2, "Joel", "OT", 3),
+            BookMeta(3, "Jonah", "OT", 4),
+            BookMeta(4, "John", "NT", 21)
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp).height(600.dp)) {
+                    SearchPanel(
+                        query = "jo",
+                        books = books,
+                        searchResults = emptyList(),
+                        referenceMatch = null,
+                        onNavigate = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+
+        listOf("Joshua", "Job", "Joel", "Jonah", "John").forEach { name ->
+            composeRule.onNodeWithText(name).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun uppercaseBookSearchIsIndependentOfDefaultLocale() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            composeRule.setContent {
+                MaterialTheme {
+                    SearchPanel(
+                        query = "PHI",
+                        books = listOf(BookMeta(50, "Philippians", "NT", 4)),
+                        searchResults = emptyList(),
+                        referenceMatch = null,
+                        onNavigate = { _, _, _ -> }
+                    )
+                }
+            }
+            composeRule.onNodeWithText("Philippians").assertIsDisplayed()
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
 
     @Test
     fun failedChapterLoadClearsBusyStateAndAllowsRetry() {
