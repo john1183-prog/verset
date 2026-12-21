@@ -74,6 +74,7 @@ import java.util.Locale
 @Composable
 fun ReaderScreen(
     repository: BibleRepository,
+    books: List<BookMeta>,
     studyRepository: StudyRepository,
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
@@ -82,7 +83,6 @@ fun ReaderScreen(
     onOpenGlobalSearch: () -> Unit = {},
     onJumpConsumed: () -> Unit = {}
 ) {
-    val books by repository.booksFlow().collectAsState(initial = emptyList())
     var bookIndex by rememberSaveable { mutableStateOf(prefs.lastBookIndex) }
     var chapter by rememberSaveable { mutableStateOf(prefs.lastChapter) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
