@@ -1366,59 +1366,59 @@ private fun CrossReferenceSheet(
                         }
                     }
                 } else {
-                LazyColumn(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                ) {
-                    items(groups, key = { it.first }) { (_, group) ->
-                        val groupRecord = group.first()
-                        val groupLine = groupRecord.sourceKey
-                            .substringAfter("tsv-line:", "")
-                            .toIntOrNull()
-                        val groupSourceUrl = if (groupLine != null) {
-                            "${groupRecord.sourceRecordLocator}#L$groupLine"
-                        } else {
-                            groupRecord.sourceRecordLocator
-                        }
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                        ) {
-                            Text(
-                                groupRecord.anchorPhrase,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                "Source phrase label",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(
-                                onClick = { uriHandler.openUri(groupSourceUrl) },
-                                modifier = Modifier.fillMaxWidth()
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                    ) {
+                        items(groups, key = { it.first }) { (_, group) ->
+                            val groupRecord = group.first()
+                            val groupLine = groupRecord.sourceKey
+                                .substringAfter("tsv-line:", "")
+                                .toIntOrNull()
+                            val groupSourceUrl = if (groupLine != null) {
+                                "${groupRecord.sourceRecordLocator}#L$groupLine"
+                            } else {
+                                groupRecord.sourceRecordLocator
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
                             ) {
                                 Text(
-                                    if (groupLine != null) "Source record · line $groupLine"
-                                    else "Open source record"
+                                    groupRecord.anchorPhrase,
+                                    style = MaterialTheme.typography.titleMedium
                                 )
-                            }
-                            group.forEach { reference ->
+                                Text(
+                                    "Source phrase label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 TextButton(
-                                    onClick = { onOpenReference(reference) },
+                                    onClick = { uriHandler.openUri(groupSourceUrl) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        reference.targetReference,
-                                        modifier = Modifier.fillMaxWidth()
+                                        if (groupLine != null) "Source record · line $groupLine"
+                                        else "Open source record"
                                     )
                                 }
+                                group.forEach { reference ->
+                                    TextButton(
+                                        onClick = { onOpenReference(reference) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            reference.targetReference,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
                             }
+                            HorizontalDivider()
                         }
-                        HorizontalDivider()
                     }
-                }
                 }
             }
 
