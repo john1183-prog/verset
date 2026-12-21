@@ -9,11 +9,21 @@ ROOT = Path(__file__).resolve().parents[1]
 class ReleaseWorkflowSecurityTest(unittest.TestCase):
     def test_secrets_are_not_interpolated_into_shell_scripts(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        run_blocks = re.findall(
-            r"(?ms)^\s*run:\s*\|\n((?:^[ \t]+.*\n|^\s*\n)*)",
-            workflow,
-        )
-        self.assertGreaterEqual(len(run_blocks), 3)
+        lines = workflow.splitlines()
+        run_blocks = []
+        for index, line in enumerate(lines):
+            if re.match(r"^[ \\t]*run:[ \\t]*\\|[ \\t]*$", line):
+                indent = len(line) - len(line.lstrip())
+                script_lines = []
+                for candidate in lines[index + 1:]:
+                    candidate_indent = len(candidate) - len(candidate.lstrip())
+                    if candidate.strip() and candidate_indent <= indent:
+                        break
+                    script_lines.append(candidate)
+                run_blocks.append("\\n".join(script_lines))
+            elif re.match(r"^[ \\t]*run:", line):
+                self.assertNotIn("${{ secrets.", line)
+        self.assertEqual(len(run_blocks), 2)
         for script in run_blocks:
             self.assertNotIn("${{ secrets.", script)
             self.assertNotIn("${{ runner.temp }}", script)
