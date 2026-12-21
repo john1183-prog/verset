@@ -76,6 +76,32 @@ class SearchPanelFailureRecoveryTest {
     }
 
     @Test
+    fun bookChapterPickerNavigatesWithoutLoadingChapterRowsFirst() {
+        var openedPassage: Triple<Int, Int, Int?>? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp).height(600.dp)) {
+                    SearchPanel(
+                        query = "",
+                        books = listOf(BookMeta(0, "Genesis", "OT", 2)),
+                        searchResults = emptyList(),
+                        referenceMatch = null,
+                        onNavigate = { book, chapter, verse ->
+                            openedPassage = Triple(book, chapter, verse)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Genesis").performClick()
+        composeRule.onNodeWithText("Select a chapter").assertIsDisplayed()
+        composeRule.onNodeWithText("1").performClick()
+        assertEquals(Triple(0, 1, null), openedPassage)
+    }
+
+    @Test
     fun failedChapterLoadClearsBusyStateAndAllowsRetry() {
         var attempts = 0
         var openedPassage: Triple<Int, Int, Int?>? = null
