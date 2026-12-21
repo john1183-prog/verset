@@ -74,6 +74,38 @@ fun SearchPanel(
             .ifEmpty { books.filter { query.trim().lowercase(Locale.ROOT) in it.name.lowercase(Locale.ROOT) } }
     }
 
+    val referenceScope = rememberCoroutineScope()
+    var referenceValidationError by remember(query) { mutableStateOf<String?>(null) }
+    var validatingReference by remember(query) { mutableStateOf(false) }
+
+    fun openReference(match: ReferenceMatch) {
+        if (validatingReference) return
+        referenceValidationError = null
+        if (match.verse == null || loadVerses == null) {
+            onNavigate(match.book.bookIndex, match.chapter, match.verse)
+            return
+        }
+        validatingReference = true
+        referenceScope.launch {
+            try {
+                val chapterVerses = loadVerses(match.book.bookIndex, match.chapter)
+                if (chapterVerses.any { it.verse == match.verse }) {
+                    onNavigate(match.book.bookIndex, match.chapter, match.verse)
+                } else {
+                    referenceValidationError =
+                        "${match.book.name} ${match.chapter} has no verse ${match.verse} in the installed edition."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                referenceValidationError =
+                    "Couldn't verify ${match.book.name} ${match.chapter}:${match.verse}. Try again."
+            } finally {
+                validatingReference = false
+            }
+        }
+    }
+
     // If query changes, reset to books level — lets typing "psa" jump back to books
     LaunchedEffect(query) {
         if (query.isNotBlank() && level !is SearchLevel.Books) {
@@ -104,16 +136,29 @@ fun SearchPanel(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { onNavigate(referenceMatch.book.bookIndex, referenceMatch.chapter, referenceMatch.verse) }
+                            .clickable(enabled = !validatingReference) { openReference(referenceMatch) }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        if (validatingReference) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Go to ${referenceMatch.book.name} ${referenceMatch.chapter}${referenceMatch.verse?.let { ":$it" } ?: ""}",
+                            if (validatingReference) "Checking reference…"
+                            else "Go to ${referenceMatch.book.name} ${referenceMatch.chapter}${referenceMatch.verse?.let { ":$it" } ?: ""}",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    referenceValidationError?.let { message ->
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
                     HorizontalDivider()
