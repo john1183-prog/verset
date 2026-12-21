@@ -7,6 +7,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import com.johndev.verset.data.BookMeta
+import java.util.Locale
 
 data class ReferenceMatch(val book: BookMeta, val chapter: Int, val verse: Int?)
 
@@ -37,10 +38,10 @@ fun parseReference(query: String, books: List<BookMeta>): ReferenceMatch? {
     }
     if (bookPart.length < 2) return null
 
-    val bookPartLower = bookPart.lowercase()
-    val exactBook = books.firstOrNull { it.name.lowercase() == bookPartLower }
+    val bookPartLower = bookPart.lowercase(Locale.ROOT)
+    val exactBook = books.firstOrNull { it.name.lowercase(Locale.ROOT) == bookPartLower }
     val book = exactBook ?: books
-        .filter { it.name.lowercase().startsWith(bookPartLower) }
+        .filter { it.name.lowercase(Locale.ROOT).startsWith(bookPartLower) }
         .singleOrNull()
         ?: return null
 
@@ -61,9 +62,9 @@ internal fun highlightMatches(text: String, query: String, highlightColor: Color
     if (words.isEmpty()) return AnnotatedString(text)
 
     val ranges = mutableListOf<IntRange>()
-    val lowerText = text.lowercase()
+    val lowerText = text.lowercase(Locale.ROOT)
     for (word in words) {
-        val lowerWord = word.lowercase()
+        val lowerWord = word.lowercase(Locale.ROOT)
         if (lowerWord.isEmpty()) continue
         var start = 0
         while (true) {
