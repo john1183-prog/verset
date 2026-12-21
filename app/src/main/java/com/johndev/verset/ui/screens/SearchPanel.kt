@@ -51,7 +51,7 @@ sealed class SearchLevel {
     data class Verses(val book: BookMeta, val chapter: Int, val verses: List<Verse>) : SearchLevel()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SearchPanel(
     query: String,
