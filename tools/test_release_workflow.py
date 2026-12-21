@@ -19,7 +19,7 @@ class ReleaseWorkflowSecurityTest(unittest.TestCase):
                     if candidate.strip() and candidate_indent <= indent:
                         break
                     script_lines.append(candidate)
-                run_blocks.append("\\n".join(script_lines))
+                run_blocks.append("\n".join(script_lines))
             elif line.lstrip().startswith("run:"):
                 self.assertNotIn("${{ secrets.", line)
         self.assertEqual(len(run_blocks), 2)
