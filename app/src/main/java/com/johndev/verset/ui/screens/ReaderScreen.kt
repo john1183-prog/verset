@@ -3,6 +3,7 @@ package com.johndev.verset.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +39,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.PI
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -1276,6 +1281,10 @@ private fun CrossReferenceSheet(
     var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
         mutableStateOf(false)
     }
+    // The list remains the default, predictable reading experience. Graph is an
+    // optional one-hop view for this exact passage, not a force-layout of the
+    // entire 305k-edge dataset.
+    var showGraph by rememberSaveable(verse.passageKey) { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1314,6 +1323,46 @@ private fun CrossReferenceSheet(
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
             } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !showGraph,
+                        onClick = { showGraph = false },
+                        label = { Text("List") }
+                    )
+                    FilterChip(
+                        selected = showGraph,
+                        onClick = { showGraph = true },
+                        label = { Text("Graph") }
+                    )
+                }
+                if (showGraph) {
+                    val graphTargets = remember(references) {
+                        references.distinctBy { it.targetReference }
+                    }
+                    CrossReferenceGraphPreview(
+                        centerLabel = "${verse.book} ${verse.chapter}:${verse.verse}",
+                        targetCount = graphTargets.size.coerceAtMost(8)
+                    )
+                    Text(
+                        "One-hop, source-backed links from this passage. The diagram shows up to eight destinations; every available destination remains listed below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        items(graphTargets, key = { it.relationshipId }) { reference ->
+                            TextButton(
+                                onClick = { onOpenReference(reference) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(reference.targetReference, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                } else {
                 LazyColumn(
                     Modifier
                         .fillMaxWidth()
@@ -1366,6 +1415,8 @@ private fun CrossReferenceSheet(
                         }
                         HorizontalDivider()
                     }
+                }
+            } 
                 }
             }
 
@@ -1442,5 +1493,54 @@ private fun CrossReferenceSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+}
+
+
+/**
+ * Bounded one-hop graph preview. It intentionally renders at most eight
+ * destination nodes so it stays predictable on memory-constrained phones.
+ * The numbered passage list remains the accessible interaction surface.
+ */
+@Composable
+private fun CrossReferenceGraphPreview(
+    centerLabel: String,
+    targetCount: Int
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val node = MaterialTheme.colorScheme.secondaryContainer
+    val edge = MaterialTheme.colorScheme.outlineVariant
+    val centerForeground = MaterialTheme.colorScheme.onPrimary
+    Column(Modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(216.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val radius = minOf(size.width * 0.36f, size.height * 0.38f)
+            val count = targetCount.coerceIn(0, 8)
+            val points = (0 until count).map { index ->
+                val angle = -PI / 2.0 + (2.0 * PI * index / count.coerceAtLeast(1))
+                Offset(
+                    x = center.x + cos(angle).toFloat() * radius,
+                    y = center.y + sin(angle).toFloat() * radius
+                )
+            }
+            points.forEach { point ->
+                drawLine(edge, center, point, strokeWidth = 2.dp.toPx())
+                drawCircle(node, radius = 13.dp.toPx(), center = point)
+            }
+            drawCircle(primary, radius = 22.dp.toPx(), center = center)
+            drawCircle(centerForeground, radius = 5.dp.toPx(), center = center)
+        }
+        Text(
+            centerLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = primary,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Text(
+            "$targetCount linked passages shown in the diagram",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp)
+        )
     }
 }
