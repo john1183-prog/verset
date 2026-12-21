@@ -1,9 +1,10 @@
 # Verset Database Architecture v2
 
-**Status:** Approved direction for implementation  
-**Date:** 2026-12-13  
-**Branch:** `redesign/database-v2`  
-**Code baseline:** `62c71e090870f2dac7582a726e73f4dac1244b27`
+**Status:** Implemented architecture baseline on `main`; ongoing verification and extension  
+**Original design date:** 2026-12-13  
+**Promoted from:** `redesign/database-v2`  
+**Verified implementation head:** `fb7a9e191e3211a1803e1549d5116a5a6f412311`  
+**Promotion merge:** `48d7a52dd8cc45fa544ff964c000d0df1d6fb632`
 
 This replaces the current Room v3 data model. It is a clean-start redesign, not an in-place extension of the old schema. The user has explicitly accepted losing existing local notes, tags, and history. No v3-to-v2 personal-data migration is required.
 
@@ -266,4 +267,4 @@ Do not pull old Firestore documents into the new schema. Reintroduce sync only w
 6. Add schema/search/installation/personal-data tests and wire them into CI.
 7. Build and inspect the APK; then run on-device tests when device installation is available.
 
-This architecture supersedes the v3-preservation assumption in earlier design documents. Update those documents to reflect the accepted clean-start policy before implementation is merged.
+This architecture supersedes the v3-preservation assumption in earlier design documents. It is now the active implementation on `main`. This document remains the architectural contract; listed future capabilities and verification requirements must not be mistaken for already implemented or empirically measured features.
