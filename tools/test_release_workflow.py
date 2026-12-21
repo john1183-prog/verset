@@ -1,4 +1,3 @@
-import re
 import unittest
 from pathlib import Path
 
@@ -12,7 +11,7 @@ class ReleaseWorkflowSecurityTest(unittest.TestCase):
         lines = workflow.splitlines()
         run_blocks = []
         for index, line in enumerate(lines):
-            if re.match(r"^[ \\t]*run:[ \\t]*\\|[ \\t]*$", line):
+            if line.strip() == "run: |":
                 indent = len(line) - len(line.lstrip())
                 script_lines = []
                 for candidate in lines[index + 1:]:
@@ -21,7 +20,7 @@ class ReleaseWorkflowSecurityTest(unittest.TestCase):
                         break
                     script_lines.append(candidate)
                 run_blocks.append("\\n".join(script_lines))
-            elif re.match(r"^[ \\t]*run:", line):
+            elif line.lstrip().startswith("run:"):
                 self.assertNotIn("${{ secrets.", line)
         self.assertEqual(len(run_blocks), 2)
         for script in run_blocks:
