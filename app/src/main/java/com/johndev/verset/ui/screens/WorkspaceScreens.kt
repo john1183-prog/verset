@@ -113,6 +113,7 @@ fun ExploreScreen(
     var shuffleSeed by rememberSaveable { mutableStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmRemoveCrossReference by remember { mutableStateOf(false) }
+    var showResourceDetails by rememberSaveable { mutableStateOf(false) }
     var clearHistoryError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -231,11 +232,27 @@ fun ExploreScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "The KJV text is already bundled. This optional add-on supplies 63,676 source phrase records and 305,891 directed links. One-time download: about 4.9 MB; installed storage: about 258 MiB in CI measurements (varies by device). Once installed, it stays on this device and works offline. It is not required for Bible reading.",
+                        "Optional cross-reference add-on · 4.9 MB download · about 258 MiB installed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                        modifier = Modifier.padding(top = 6.dp)
                     )
+                    TextButton(
+                        onClick = { showResourceDetails = !showResourceDetails },
+                        modifier = Modifier.padding(start = 0.dp)
+                    ) {
+                        Text(if (showResourceDetails) "Hide resource details" else "What does this add?")
+                    }
+                    if (showResourceDetails) {
+                        Text(
+                            "The KJV text is already bundled. This one-time add-on supplies 63,676 source phrase records and 305,891 directed links. After installation it stays on this device and works offline. It is not required for Bible reading. The installed-size figure comes from CI measurements and varies by device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                    }
                     if (bibleLoading) {
                         Text(
                             "Preparing the bundled KJV. Installation becomes available when Scripture loading finishes.",
