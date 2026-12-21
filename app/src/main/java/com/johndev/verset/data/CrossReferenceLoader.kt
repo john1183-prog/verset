@@ -208,14 +208,28 @@ object CrossReferenceLoader {
                 ) {
                     val graph = db.resourceGraphDao()
                     val storedGraphDigest = active.contentSha256
-                    val actualGraphDigest = graphContentSha256ForRelease(db, releaseId)
-                    val valid = storedGraphDigest != null &&
+                    val metadataValid = storedGraphDigest != null &&
                         storedGraphDigest.matches(Regex("^[0-9a-f]{64}$")) &&
-                        storedGraphDigest == actualGraphDigest &&
                         graph.nodeCountForRelease(releaseId) == expectedNodes &&
                         graph.edgeCountForRelease(releaseId) == expectedEdges &&
                         graph.invalidEdgeCountForRelease(releaseId) == 0 &&
                         db.provenanceDao().recordCountForRelease(releaseId) == 1
+
+                    // The installer already hashes the downloaded payload and the complete
+                    // persisted graph before setting isVerified=true. Re-hashing every node,
+                    // edge and provenance row whenever Explore opens caused a 61-second
+                    // emulator verification and can exhaust memory on budget phones.
+                    // Trust the persisted attestation on the normal path; perform the full
+                    // digest only when the cheap structural checks detect an inconsistency.
+                    val valid = if (metadataValid) {
+                        true
+                    } else {
+                        storedGraphDigest == graphContentSha256ForRelease(db, releaseId) &&
+                            graph.nodeCountForRelease(releaseId) == expectedNodes &&
+                            graph.edgeCountForRelease(releaseId) == expectedEdges &&
+                            graph.invalidEdgeCountForRelease(releaseId) == 0 &&
+                            db.provenanceDao().recordCountForRelease(releaseId) == 1
+                    }
                     if (valid) {
                         CrossReferenceLoadState.installed(coverage.getInt("rawSourceRecords"))
                     } else {
