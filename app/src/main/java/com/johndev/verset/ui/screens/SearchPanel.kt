@@ -321,7 +321,7 @@ fun SearchPanel(
                     }
                 }
 
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth().weight(1f)) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -370,12 +370,13 @@ fun SearchPanel(
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         lazyGridItems(
-                            items = (1..l.book.chapterCount).toList()
+                            items = (1..l.book.chapterCount).toList(),
+                            key = { it }
                         ) { ch ->
                         val isLoading = loadingChapter == ch
                         Box(
@@ -418,7 +419,7 @@ fun SearchPanel(
                 )
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(6),
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
