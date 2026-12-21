@@ -132,6 +132,44 @@ class SearchPanelFailureRecoveryTest {
         assertEquals(Triple(0, 1, 1), openedPassage)
     }
     @Test
+    fun invalidTypedVerseReferenceIsRejectedAgainstInstalledChapter() {
+        var navigated = false
+        val books = listOf(BookMeta(42, "John", "NT", 21))
+        val match = requireNotNull(parseReference("John 3:99", books))
+
+        composeRule.setContent {
+            MaterialTheme {
+                SearchPanel(
+                    query = "John 3:99",
+                    books = books,
+                    searchResults = emptyList(),
+                    referenceMatch = match,
+                    onNavigate = { _, _, _ -> navigated = true },
+                    loadVerses = { book, chapter ->
+                        listOf(
+                            Verse(
+                                id = 1L,
+                                bookIndex = book,
+                                book = "John",
+                                chapter = chapter,
+                                verse = 16,
+                                text = "For God so loved the world"
+                            )
+                        )
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Go to John 3:99").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(
+            "John 3 has no verse 99 in the installed edition."
+        ).assertIsDisplayed()
+        assertEquals(false, navigated)
+    }
+
+    @Test
     fun failedScriptureSearchExposesRetryAction() {
         var retryCount = 0
 
