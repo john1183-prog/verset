@@ -571,7 +571,10 @@ fun ReaderScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            if (isLoadingBible) {
+            // An installed corpus can be read while its startup integrity check
+            // runs in the background. Only block the reader when no local verses
+            // are available yet (first install or recovery from damaged data).
+            if (isLoadingBible && verses.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
@@ -641,7 +644,10 @@ fun ReaderScreen(
                         val bgColor by animateColorAsState(
                             targetValue = when {
                                 isSelected -> MaterialTheme.colorScheme.secondaryContainer
-                                isHighlighted -> MaterialTheme.colorScheme.primaryContainer
+                                // A restored reading position is a temporary locator,
+                                // not a user highlight. Keep it subtle so it doesn't
+                                // compete with the Scripture text.
+                                isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
                                 else -> Color.Transparent
                             },
                             animationSpec = tween(durationMillis = 300),
@@ -664,12 +670,15 @@ fun ReaderScreen(
                         ) {
                             // Left-border accent for tagged verses — more scannable than the
                             // small bookmark icon alone, especially when reading quickly.
-                            if (isTagged && !selectionMode) {
+                            if ((isTagged || isHighlighted) && !selectionMode) {
                                 Box(
                                     Modifier
                                         .width(3.dp)
                                         .fillMaxHeight()
-                                        .background(MaterialTheme.colorScheme.secondary)
+                                        .background(
+                                            if (isHighlighted) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.secondary
+                                        )
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
