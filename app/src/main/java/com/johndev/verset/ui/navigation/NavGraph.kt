@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -15,6 +16,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -81,6 +84,7 @@ fun VersetNavGraph(
     var resumePromptChecked by rememberSaveable { mutableStateOf(false) }
     var resumeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var resumeActionError by remember { mutableStateOf<String?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (!resumePromptChecked) {
@@ -155,10 +159,25 @@ fun VersetNavGraph(
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
-                        IconButton(onClick = {
-                            navController.navigate("settings") { launchSingleTop = true }
-                        }) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                        Box {
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Settings, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        navController.navigate("settings") { launchSingleTop = true }
+                                    }
+                                )
+                            }
                         }
                     }
                 )
