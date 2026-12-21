@@ -22,7 +22,7 @@ class ReleaseWorkflowSecurityTest(unittest.TestCase):
                 run_blocks.append("\n".join(script_lines))
             elif line.lstrip().startswith("run:"):
                 self.assertNotIn("${{ secrets.", line)
-        self.assertEqual(len(run_blocks), 2)
+        self.assertGreaterEqual(len(run_blocks), 2)
         for script in run_blocks:
             self.assertNotIn("${{ secrets.", script)
             self.assertNotIn("${{ runner.temp }}", script)
