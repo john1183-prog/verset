@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
@@ -1519,7 +1521,15 @@ private fun CrossReferenceGraphPreview(
         group.distinctBy { it.targetReference }.size.coerceAtMost(2)
     }
     Column(Modifier.fillMaxWidth()) {
-        Canvas(Modifier.fillMaxWidth().height(224.dp)) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(224.dp)
+                .semantics {
+                    contentDescription =
+                        "Passage graph for $centerLabel with ${visibleGroups.size} phrase groups and $visibleTargetCount directed destinations."
+                }
+        ) {
             val center = Offset(size.width / 2f, 24.dp.toPx())
             val margin = 38.dp.toPx()
             val groupY = size.height * 0.46f
