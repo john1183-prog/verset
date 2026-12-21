@@ -1,17 +1,13 @@
 package com.johndev.verset.export
 
-import android.content.ContentValues
-import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
-import android.net.Uri
-import android.provider.MediaStore
 import com.johndev.verset.data.Tag
 import com.johndev.verset.data.VerseTagEntry
+import java.io.OutputStream
 
-/** A named color scheme for exported verse PDFs — mirrors [CardTheme] so the two export
- * flows feel like the same product, just different output formats. */
+/** A named color scheme for exported verse PDFs, matching the image-card themes. */
 enum class PdfTheme(
     val displayName: String,
     val background: String,
@@ -26,22 +22,27 @@ enum class PdfTheme(
 }
 
 /**
- * Exports a tag's full verse+note list (or "all entries") as a multi-page PDF
- * using Android's built-in PdfDocument — no extra library needed.
+ * Writes a tag's verse and note list to the caller-selected destination.
+ *
+ * The caller owns [output]. Storage Access Framework is used by the UI, avoiding
+ * legacy broad-storage permissions and keeping the destination under user control.
  */
 object PdfExporter {
 
-    private const val PAGE_WIDTH = 612  // US Letter at 72dpi
+    private const val PAGE_WIDTH = 612
     private const val PAGE_HEIGHT = 792
     private const val MARGIN = 56f
     private const val ACCENT_BAR_WIDTH = 10f
 
+    fun suggestedFileName(title: String): String =
+        "verseweb_${sanitizeFileName(title)}.pdf"
+
     fun export(
-        context: Context,
+        output: OutputStream,
         title: String,
         entries: List<Pair<VerseTagEntry, Tag>>,
         theme: PdfTheme = PdfTheme.NAVY_GOLD
-    ): Uri? {
+    ) {
         val bgColor = Color.parseColor(theme.background)
         val accentColor = Color.parseColor(theme.accent)
         val bodyColor = Color.parseColor(theme.bodyText)
@@ -49,122 +50,129 @@ object PdfExporter {
 
         val bgPaint = Paint().apply { color = bgColor }
         val accentBarPaint = Paint().apply { color = accentColor }
-        val titlePaint = Paint().apply { textSize = 22f; isFakeBoldText = true; color = bodyColor; isAntiAlias = true }
-        val refPaint = Paint().apply { textSize = 13f; isFakeBoldText = true; color = accentColor; isAntiAlias = true }
-        val bodyPaint = Paint().apply { textSize = 12f; color = bodyColor; isAntiAlias = true }
-        val notePaint = Paint().apply { textSize = 11f; isFakeBoldText = false; color = noteColor; isAntiAlias = true }
-
-        val doc = PdfDocument()
-        var pageNumber = 1
-
-        fun startPage(): PdfDocument.Page {
-            val p = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create())
-            // Full-page background fill + a left accent bar, matching the image-card look.
-            p.canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgPaint)
-            p.canvas.drawRect(0f, 0f, ACCENT_BAR_WIDTH, PAGE_HEIGHT.toFloat(), accentBarPaint)
-            return p
+        val titlePaint = Paint().apply {
+            textSize = 22f
+            isFakeBoldText = true
+            color = bodyColor
+            isAntiAlias = true
+        }
+        val refPaint = Paint().apply {
+            textSize = 13f
+            isFakeBoldText = true
+            color = accentColor
+            isAntiAlias = true
+        }
+        val bodyPaint = Paint().apply {
+            textSize = 12f
+            color = bodyColor
+            isAntiAlias = true
+        }
+        val notePaint = Paint().apply {
+            textSize = 11f
+            color = noteColor
+            isAntiAlias = true
         }
 
-        var page = startPage()
-        var canvas = page.canvas
-        var y = MARGIN
+        val document = PdfDocument()
+        try {
+            var pageNumber = 1
 
-        canvas.drawText(title, MARGIN, y, titlePaint)
-        y += 36f
-
-        // Fixed: previously this only checked space for the reference line itself,
-        // so a long verse+note pair could still spill past the bottom margin mid-entry.
-        // Now every drawWrapped call re-checks space per *line*, via onBeforeLine,
-        // so a page break can happen mid-entry without losing text off the bottom edge.
-        fun newPageIfNeeded(needed: Float) {
-            if (y + needed > PAGE_HEIGHT - MARGIN) {
-                doc.finishPage(page)
-                pageNumber++
-                page = startPage()
-                canvas = page.canvas
-                y = MARGIN
+            fun startPage(): PdfDocument.Page {
+                val page = document.startPage(
+                    PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                )
+                page.canvas.drawRect(
+                    0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgPaint
+                )
+                page.canvas.drawRect(
+                    0f, 0f, ACCENT_BAR_WIDTH, PAGE_HEIGHT.toFloat(), accentBarPaint
+                )
+                return page
             }
-        }
 
-        for ((entry, tag) in entries) {
-            newPageIfNeeded(30f) // enough for just the reference line; body wraps handle their own breaks
-            canvas.drawText("${entry.book} ${entry.chapter}:${entry.verse}  [${tag.name}]", MARGIN, y, refPaint)
-            y += 18f
-            y = drawWrapped(canvas, entry.verseText, bodyPaint, MARGIN, y, PAGE_WIDTH - 2 * MARGIN, 16f) { newPageIfNeeded(16f) }
-            if (entry.note.isNotBlank()) {
-                y += 4f
-                y = drawWrapped(canvas, "Note: ${entry.note}", notePaint, MARGIN, y, PAGE_WIDTH - 2 * MARGIN, 14f) { newPageIfNeeded(14f) }
+            var page = startPage()
+            var canvas = page.canvas
+            var y = MARGIN
+            val maxTextWidth = PAGE_WIDTH - 2 * MARGIN
+
+            fun ensureLineSpace(lineHeight: Float) {
+                if (y + lineHeight > PAGE_HEIGHT - MARGIN) {
+                    document.finishPage(page)
+                    pageNumber++
+                    page = startPage()
+                    canvas = page.canvas
+                    y = MARGIN
+                }
             }
-            y += 20f
-        }
 
-        doc.finishPage(page)
-        val uri = saveToDownloads(context, doc, "verset_${sanitizeFileName(title)}")
-        doc.close()
-        return uri
+            // This helper deliberately captures the current page canvas and y position.
+            // A page break therefore switches subsequent lines to the new page instead
+            // of continuing to draw onto a page that has already been finished.
+            fun drawWrappedText(text: String, paint: Paint, lineHeight: Float) {
+                var line = StringBuilder()
+
+                fun flushLine() {
+                    if (line.isEmpty()) return
+                    ensureLineSpace(lineHeight)
+                    canvas.drawText(line.toString(), MARGIN, y, paint)
+                    y += lineHeight
+                    line = StringBuilder()
+                }
+
+                for (token in text.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+                    var remaining = token
+                    while (paint.measureText(remaining) > maxTextWidth) {
+                        val count = paint.breakText(remaining, true, maxTextWidth, null)
+                        if (count <= 0) break
+                        if (line.isNotEmpty()) flushLine()
+                        line.append(remaining.substring(0, count))
+                        flushLine()
+                        remaining = remaining.substring(count)
+                    }
+
+                    if (remaining.isEmpty()) continue
+                    val candidate = if (line.isEmpty()) remaining else "$line $remaining"
+                    if (line.isNotEmpty() && paint.measureText(candidate) > maxTextWidth) {
+                        flushLine()
+                    }
+                    if (line.isNotEmpty()) line.append(' ')
+                    line.append(remaining)
+                }
+                flushLine()
+            }
+
+            drawWrappedText(title, titlePaint, 28f)
+            y += 8f
+
+            for ((entry, tag) in entries) {
+                drawWrappedText(
+                    "${entry.book} ${entry.chapter}:${entry.verse}  [${tag.name}]",
+                    refPaint,
+                    16f
+                )
+                drawWrappedText(entry.verseText, bodyPaint, 16f)
+                if (entry.note.isNotBlank()) {
+                    y += 4f
+                    drawWrappedText("Note: ${entry.note}", notePaint, 14f)
+                }
+                y += 20f
+            }
+
+            document.finishPage(page)
+            document.writeTo(output)
+        } finally {
+            document.close()
+        }
     }
 
     /**
-     * Draws word-wrapped text, checking [onBeforeLine] before every single line
-     * (not just once per entry) so page breaks land cleanly between lines instead
-     * of clipping text against the bottom margin.
+     * Free-text tag names are included in the suggested SAF filename. Strip path
+     * separators, traversal markers and unsupported characters before returning it.
      */
-    private fun drawWrapped(
-        canvas: android.graphics.Canvas, text: String, paint: Paint,
-        x: Float, startY: Float, maxWidth: Float, lineHeight: Float,
-        onBeforeLine: () -> Unit
-    ): Float {
-        var y = startY
-        val words = text.split(" ")
-        var line = StringBuilder()
-        for (word in words) {
-            val test = if (line.isEmpty()) word else "$line $word"
-            if (paint.measureText(test) > maxWidth) {
-                onBeforeLine()
-                canvas.drawText(line.toString(), x, y, paint)
-                y += lineHeight
-                line = StringBuilder(word)
-            } else {
-                line = StringBuilder(test)
-            }
-        }
-        if (line.isNotEmpty()) {
-            onBeforeLine()
-            canvas.drawText(line.toString(), x, y, paint)
-            y += lineHeight
-        }
-        return y
-    }
-
-    /**
-     * Tag names are free-text user input and end up directly in a filename. On API 29+
-     * MediaStore sandboxes this, but the API 24-28 fallback below builds a raw
-     * java.io.File from it — so strip anything that isn't safe there (path separators,
-     * ".." traversal, leading dots) rather than trusting the title as-is.
-     */
-    private fun sanitizeFileName(raw: String): String {
-        val cleaned = raw.replace(Regex("[^A-Za-z0-9 _-]"), "").replace(" ", "_").trim('_', '.', ' ')
-        return cleaned.ifBlank { "export" }.take(80)
-    }
-
-    private fun saveToDownloads(context: Context, doc: PdfDocument, displayName: String): Uri? {
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, "$displayName.pdf")
-                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Verset")
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-            resolver.openOutputStream(uri)?.use { out -> doc.writeTo(out) }
-            return uri
-        } else {
-            // API 24-28: write directly to the public Downloads dir (requires
-            // WRITE_EXTERNAL_STORAGE, declared in the manifest with maxSdkVersion=28).
-            val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-            val file = java.io.File(dir, "$displayName.pdf")
-            file.outputStream().use { out -> doc.writeTo(out) }
-            return Uri.fromFile(file)
-        }
-    }
+    private fun sanitizeFileName(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9 _-]"), "")
+            .replace(" ", "_")
+            .trim('_', '.', ' ')
+            .ifBlank { "export" }
+            .take(80)
 }

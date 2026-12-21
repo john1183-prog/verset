@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.BookMeta
 import com.johndev.verset.data.Verse
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
 
 /**
  * Hierarchical search panel — replaces the previous flat search flow with a
@@ -49,7 +51,7 @@ sealed class SearchLevel {
     data class Verses(val book: BookMeta, val chapter: Int, val verses: List<Verse>) : SearchLevel()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SearchPanel(
     query: String,
@@ -57,17 +59,51 @@ fun SearchPanel(
     searchResults: List<Verse>,
     referenceMatch: ReferenceMatch?,
     onNavigate: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit,
+    onRetrySearch: () -> Unit = {},
     loadVerses: (suspend (bookIndex: Int, chapter: Int) -> List<Verse>)? = null,
     searchTotalCount: Int = 0,
     searchCorrections: Map<String, String> = emptyMap(),
     searchLoading: Boolean = false,
+    searchError: String? = null,
     modifier: Modifier = Modifier
 ) {
     var level by remember { mutableStateOf<SearchLevel>(SearchLevel.Books) }
     val filteredBooks = remember(query, books) {
         if (query.isBlank()) books
-        else books.filter { it.name.lowercase().startsWith(query.trim().lowercase()) }
-            .ifEmpty { books.filter { query.trim().lowercase() in it.name.lowercase() } }
+        else books.filter { it.name.lowercase(Locale.ROOT).startsWith(query.trim().lowercase(Locale.ROOT)) }
+            .ifEmpty { books.filter { query.trim().lowercase(Locale.ROOT) in it.name.lowercase(Locale.ROOT) } }
+    }
+
+    val referenceScope = rememberCoroutineScope()
+    var referenceValidationError by remember(query) { mutableStateOf<String?>(null) }
+    var validatingReference by remember(query) { mutableStateOf(false) }
+
+    fun openReference(match: ReferenceMatch) {
+        if (validatingReference) return
+        referenceValidationError = null
+        if (match.verse == null || loadVerses == null) {
+            onNavigate(match.book.bookIndex, match.chapter, match.verse)
+            return
+        }
+        validatingReference = true
+        referenceScope.launch {
+            try {
+                val chapterVerses = loadVerses(match.book.bookIndex, match.chapter)
+                if (chapterVerses.any { it.verse == match.verse }) {
+                    onNavigate(match.book.bookIndex, match.chapter, match.verse)
+                } else {
+                    referenceValidationError =
+                        "${match.book.name} ${match.chapter} has no verse ${match.verse} in the installed edition."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                referenceValidationError =
+                    "Couldn't verify ${match.book.name} ${match.chapter}:${match.verse}. Try again."
+            } finally {
+                validatingReference = false
+            }
+        }
     }
 
     // If query changes, reset to books level — lets typing "psa" jump back to books
@@ -100,16 +136,29 @@ fun SearchPanel(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { onNavigate(referenceMatch.book.bookIndex, referenceMatch.chapter, referenceMatch.verse) }
+                            .clickable(enabled = !validatingReference) { openReference(referenceMatch) }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        if (validatingReference) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Go to ${referenceMatch.book.name} ${referenceMatch.chapter}${referenceMatch.verse?.let { ":$it" } ?: ""}",
+                            if (validatingReference) "Checking reference…"
+                            else "Go to ${referenceMatch.book.name} ${referenceMatch.chapter}${referenceMatch.verse?.let { ":$it" } ?: ""}",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    referenceValidationError?.let { message ->
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
                     HorizontalDivider()
@@ -126,11 +175,12 @@ fun SearchPanel(
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
-                        Row(
-                            Modifier
+                        FlowRow(
+                            modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             filteredBooks.forEach { book ->
                                 SuggestionChip(
@@ -180,7 +230,7 @@ fun SearchPanel(
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         if (searchCorrections.isNotEmpty()) {
                             val correctedQuery = query.trim().split(Regex("\\s+"))
-                                .joinToString(" ") { searchCorrections[it.lowercase()] ?: it }
+                                .joinToString(" ") { searchCorrections[it.lowercase(Locale.ROOT)] ?: it }
                             Text(
                                 "No exact match — showing results for \"$correctedQuery\"",
                                 style = MaterialTheme.typography.labelMedium,
@@ -188,11 +238,25 @@ fun SearchPanel(
                             )
                             Spacer(Modifier.height(4.dp))
                         }
-                        Text(
-                            if (searchLoading) "Searching…"
-                            else "$searchTotalCount occurrence${if (searchTotalCount == 1) "" else "s"} in the KJV",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        if (searchError != null) {
+                            Text(
+                                searchError,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            TextButton(
+                                onClick = onRetrySearch,
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                            ) {
+                                Text("Retry search")
+                            }
+                        } else {
+                            Text(
+                                if (searchLoading) "Searching…"
+                                else "$searchTotalCount occurrence${if (searchTotalCount == 1) "" else "s"} in the KJV",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                     LazyColumn(Modifier.weight(if (showBookSuggestions) 0.6f else 1f)) {
                         lazyItems(searchResults, key = { it.id }) { verse ->
@@ -227,8 +291,35 @@ fun SearchPanel(
             // ── Level 2: Chapter grid ─────────────────────────────────────────
             is SearchLevel.Chapters -> {
                 var loadingChapter by remember { mutableStateOf<Int?>(null) }
+                var chapterLoadError by remember(l.book.bookIndex) { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 var jumpInput by remember { mutableStateOf("") }
+
+                fun openChapter(chapter: Int) {
+                    if (loadingChapter != null) return
+                    if (loadVerses == null) {
+                        onNavigate(l.book.bookIndex, chapter, null)
+                        return
+                    }
+                    loadingChapter = chapter
+                    chapterLoadError = null
+                    scope.launch {
+                        try {
+                            val verses = loadVerses(l.book.bookIndex, chapter)
+                            if (verses.isNotEmpty()) {
+                                level = SearchLevel.Verses(l.book, chapter, verses)
+                            } else {
+                                onNavigate(l.book.bookIndex, chapter, null)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            chapterLoadError = "Couldn't load ${l.book.name} $chapter. Try again."
+                        } finally {
+                            loadingChapter = null
+                        }
+                    }
+                }
 
                 Column(Modifier.fillMaxSize()) {
                     Row(
@@ -261,24 +352,21 @@ fun SearchPanel(
                                     onClick = {
                                         val ch = jumpInput.toIntOrNull()
                                         if (ch != null && ch in 1..l.book.chapterCount) {
-                                            loadingChapter = ch
-                                            scope.launch {
-                                                if (loadVerses != null) {
-                                                    val verses = loadVerses(l.book.bookIndex, ch)
-                                                    level = if (verses.isNotEmpty())
-                                                        SearchLevel.Verses(l.book, ch, verses)
-                                                    else { onNavigate(l.book.bookIndex, ch, null); level }
-                                                } else {
-                                                    onNavigate(l.book.bookIndex, ch, null)
-                                                }
-                                                loadingChapter = null
-                                            }
+                                            openChapter(ch)
                                         }
                                     },
                                     enabled = jumpInput.toIntOrNull()?.let { it in 1..l.book.chapterCount } == true
                                 ) { Text("Go") }
                             }
                         }
+                    }
+                    chapterLoadError?.let { message ->
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
@@ -299,23 +387,7 @@ fun SearchPanel(
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .clickable(enabled = loadingChapter == null) {
-                                    if (loadVerses != null) {
-                                        // Load verses then transition to verse grid
-                                        loadingChapter = ch
-                                        scope.launch {
-                                            val verses = loadVerses(l.book.bookIndex, ch)
-                                            if (verses.isNotEmpty()) {
-                                                level = SearchLevel.Verses(l.book, ch, verses)
-                                            } else {
-                                                // Empty chapter (shouldn't happen) — navigate directly
-                                                onNavigate(l.book.bookIndex, ch, null)
-                                            }
-                                            loadingChapter = null
-                                        }
-                                    } else {
-                                        // Picker mode (no verse selection needed) — navigate directly
-                                        onNavigate(l.book.bookIndex, ch, null)
-                                    }
+                                    openChapter(ch)
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -334,6 +406,7 @@ fun SearchPanel(
                         }
                     }
                 }
+            }
             }
 
             // ── Level 3: Verse grid ────────────────────────────────────────────

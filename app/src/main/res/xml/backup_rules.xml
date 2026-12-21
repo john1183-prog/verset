@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Keep harmless user preferences. Personal study data is exported explicitly
+         through the in-app backup flow, not silently copied by platform backup. -->
+    <include domain="sharedpref" path="." />
+</full-backup-content>

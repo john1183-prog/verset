@@ -1,0 +1,362 @@
+{
+  "manifestSchemaVersion": 1,
+  "resourceId": "org.verseweb.crossreferences.kjv",
+  "releaseId": "org.verseweb.crossreferences.kjv@1235f5c2",
+  "resourceType": "cross_reference_collection",
+  "name": "Treasury of Scripture Knowledge cross-references (KJV)",
+  "language": "en",
+  "source": {
+    "repository": "https://github.com/CrossReferences-org/bible-cross-references",
+    "commit": "1235f5c20924b122b67569a0bc767dba301d4e8c",
+    "dataFile": "tsv/crossreferences_kjv.tsv",
+    "dataFileGitBlobSha": "821cf715b0b6391d81ba7122ebbf06a091d8da38",
+    "dataFileSha256": "a967a8de779d80ce40dcc78d99119711c0eed994affce27fda58a189b8e28b16",
+    "dataFileSizeBytes": 4867940,
+    "bookMapFile": "json/bible_books.json",
+    "bookMapGitBlobSha": "236e46db6834b15bc04cc78852c6027b2fe6d63d",
+    "bookMapSizeBytes": 10171,
+    "rawDataUrl": "https://raw.githubusercontent.com/CrossReferences-org/bible-cross-references/1235f5c20924b122b67569a0bc767dba301d4e8c/tsv/crossreferences_kjv.tsv",
+    "upstreamLicenseFile": "LICENSE"
+  },
+  "license": {
+    "id": "CC-BY-4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "CrossReferences.org, Bible Cross-References dataset, derived from the Treasury of Scripture Knowledge (TSK). Licensed under CC BY 4.0. Adapted by VerseWeb.",
+    "noticeAsset": "licenses/CROSSREFERENCES_CC_BY_4.0.txt"
+  },
+  "coverage": {
+    "canonProfile": "verset.canon.protestant-66",
+    "referenceScheme": "verset.reference.kjv-bundled",
+    "rawSourceRecords": 63677,
+    "uniqueSourceRecords": 63676,
+    "uniqueSourceVerses": 29056,
+    "uniqueTargetReferenceGroups": 75565,
+    "directedEdgesAfterDeduplication": 305891,
+    "expandedTargetVerseReferencesAfterDeduplication": 595046
+  },
+  "validation": {
+    "missingSourceVerses": 0,
+    "invalidTargetVerses": 0,
+    "sourceAnchorTokenSequenceMatches": 62306,
+    "sourceAnchorTokenSequenceUnmatched": 1371,
+    "sourceAnchorMultipleOccurrences": 2476,
+    "verificationMethod": "All source and target references resolved against the bundled 31,102-verse KJV; anchor phrases compared as contiguous normalized word-token sequences."
+  },
+  "transformation": {
+    "method": "Each source phrase row becomes a phrase-anchor node; each distinct target reference group becomes a passage-reference node; directed cross_reference edges connect them.",
+    "exactDuplicateSourceRowsRemoved": 1,
+    "duplicateTargetGroupsWithinSourceRowRemoved": 28,
+    "totalNodes": 139241,
+    "totalEdges": 305891,
+    "rangeNavigation": "A range is preserved in the displayed target reference. Its node resolves to the first verse in that range."
+  },
+  "bookMap": [
+    {
+      "abbreviation": "Gen",
+      "name": "Genesis"
+    },
+    {
+      "abbreviation": "Exod",
+      "name": "Exodus"
+    },
+    {
+      "abbreviation": "Lev",
+      "name": "Leviticus"
+    },
+    {
+      "abbreviation": "Num",
+      "name": "Numbers"
+    },
+    {
+      "abbreviation": "Deut",
+      "name": "Deuteronomy"
+    },
+    {
+      "abbreviation": "Josh",
+      "name": "Joshua"
+    },
+    {
+      "abbreviation": "Judg",
+      "name": "Judges"
+    },
+    {
+      "abbreviation": "Ruth",
+      "name": "Ruth"
+    },
+    {
+      "abbreviation": "1 Sam",
+      "name": "1 Samuel"
+    },
+    {
+      "abbreviation": "2 Sam",
+      "name": "2 Samuel"
+    },
+    {
+      "abbreviation": "1 Kgs",
+      "name": "1 Kings"
+    },
+    {
+      "abbreviation": "2 Kgs",
+      "name": "2 Kings"
+    },
+    {
+      "abbreviation": "1 Chr",
+      "name": "1 Chronicles"
+    },
+    {
+      "abbreviation": "2 Chr",
+      "name": "2 Chronicles"
+    },
+    {
+      "abbreviation": "Ezra",
+      "name": "Ezra"
+    },
+    {
+      "abbreviation": "Neh",
+      "name": "Nehemiah"
+    },
+    {
+      "abbreviation": "Esth",
+      "name": "Esther"
+    },
+    {
+      "abbreviation": "Job",
+      "name": "Job"
+    },
+    {
+      "abbreviation": "Ps",
+      "name": "Psalms"
+    },
+    {
+      "abbreviation": "Prov",
+      "name": "Proverbs"
+    },
+    {
+      "abbreviation": "Eccl",
+      "name": "Ecclesiastes"
+    },
+    {
+      "abbreviation": "Song",
+      "name": "Song of Solomon"
+    },
+    {
+      "abbreviation": "Isa",
+      "name": "Isaiah"
+    },
+    {
+      "abbreviation": "Jer",
+      "name": "Jeremiah"
+    },
+    {
+      "abbreviation": "Lam",
+      "name": "Lamentations"
+    },
+    {
+      "abbreviation": "Ezek",
+      "name": "Ezekiel"
+    },
+    {
+      "abbreviation": "Dan",
+      "name": "Daniel"
+    },
+    {
+      "abbreviation": "Hos",
+      "name": "Hosea"
+    },
+    {
+      "abbreviation": "Joel",
+      "name": "Joel"
+    },
+    {
+      "abbreviation": "Amos",
+      "name": "Amos"
+    },
+    {
+      "abbreviation": "Obad",
+      "name": "Obadiah"
+    },
+    {
+      "abbreviation": "Jonah",
+      "name": "Jonah"
+    },
+    {
+      "abbreviation": "Mic",
+      "name": "Micah"
+    },
+    {
+      "abbreviation": "Nah",
+      "name": "Nahum"
+    },
+    {
+      "abbreviation": "Hab",
+      "name": "Habakkuk"
+    },
+    {
+      "abbreviation": "Zeph",
+      "name": "Zephaniah"
+    },
+    {
+      "abbreviation": "Hag",
+      "name": "Haggai"
+    },
+    {
+      "abbreviation": "Zech",
+      "name": "Zechariah"
+    },
+    {
+      "abbreviation": "Mal",
+      "name": "Malachi"
+    },
+    {
+      "abbreviation": "Matt",
+      "name": "Matthew"
+    },
+    {
+      "abbreviation": "Mark",
+      "name": "Mark"
+    },
+    {
+      "abbreviation": "Luke",
+      "name": "Luke"
+    },
+    {
+      "abbreviation": "John",
+      "name": "John"
+    },
+    {
+      "abbreviation": "Acts",
+      "name": "Acts"
+    },
+    {
+      "abbreviation": "Rom",
+      "name": "Romans"
+    },
+    {
+      "abbreviation": "1 Cor",
+      "name": "1 Corinthians"
+    },
+    {
+      "abbreviation": "2 Cor",
+      "name": "2 Corinthians"
+    },
+    {
+      "abbreviation": "Gal",
+      "name": "Galatians"
+    },
+    {
+      "abbreviation": "Eph",
+      "name": "Ephesians"
+    },
+    {
+      "abbreviation": "Phil",
+      "name": "Philippians"
+    },
+    {
+      "abbreviation": "Col",
+      "name": "Colossians"
+    },
+    {
+      "abbreviation": "1 Thess",
+      "name": "1 Thessalonians"
+    },
+    {
+      "abbreviation": "2 Thess",
+      "name": "2 Thessalonians"
+    },
+    {
+      "abbreviation": "1 Tim",
+      "name": "1 Timothy"
+    },
+    {
+      "abbreviation": "2 Tim",
+      "name": "2 Timothy"
+    },
+    {
+      "abbreviation": "Titus",
+      "name": "Titus"
+    },
+    {
+      "abbreviation": "Phlm",
+      "name": "Philemon"
+    },
+    {
+      "abbreviation": "Heb",
+      "name": "Hebrews"
+    },
+    {
+      "abbreviation": "Jas",
+      "name": "James"
+    },
+    {
+      "abbreviation": "1 Pet",
+      "name": "1 Peter"
+    },
+    {
+      "abbreviation": "2 Pet",
+      "name": "2 Peter"
+    },
+    {
+      "abbreviation": "1 John",
+      "name": "1 John"
+    },
+    {
+      "abbreviation": "2 John",
+      "name": "2 John"
+    },
+    {
+      "abbreviation": "3 John",
+      "name": "3 John"
+    },
+    {
+      "abbreviation": "Jude",
+      "name": "Jude"
+    },
+    {
+      "abbreviation": "Rev",
+      "name": "Revelation"
+    }
+  ],
+  "limitations": [
+    "This is a source-authored, TSK-derived study dataset curated by CrossReferences.org. VerseWeb does not generate or infer these relationships.",
+    "The source dataset is not a claim of scholarly consensus or an authoritative interpretation; relationship meaning is limited to the source's cross-reference association.",
+    "1,371 of 63,677 phrase-anchor records did not match a contiguous normalized token sequence in the bundled KJV text. Such labels must not be highlighted as exact text spans.",
+    "2,476 phrase-anchor records have multiple occurrences in their source verse. VerseWeb must not infer a unique character offset from the label alone.",
+    "Target ranges are stored as grouped reference labels and open at the first verse; the complete range remains visible in the label.",
+    "Only the KJV cross-reference TSV and the 66-book abbreviation map are used. The upstream repository's Bible text files and other translation datasets are not imported by this resource.",
+    "CC BY 4.0 applies to this cross-reference dataset. Rights in the underlying Authorized Version text remain separate and territory-dependent.",
+    "The original source-to-target direction is preserved. VerseWeb does not infer reciprocal or reverse relationships."
+  ],
+  "retrievedAt": "2026-12-14",
+  "format": {
+    "type": "tab-separated-values",
+    "encoding": "UTF-8",
+    "header": [
+      "book",
+      "chapter",
+      "verse",
+      "anchor",
+      "references"
+    ],
+    "rowMeaning": "One source verse and phrase-anchor label followed by pipe-delimited target reference groups."
+  },
+  "compatibility": {
+    "editionId": "verset.edition.kjv-bundled",
+    "canonProfile": "verset.canon.protestant-66",
+    "referenceScheme": "verset.reference.kjv-bundled",
+    "minimumDatabaseVersion": 2,
+    "requiredBundledVerseCount": 31102
+  },
+  "installation": {
+    "mode": "explicit-user-initiated-download",
+    "downloadSizeBytes": 4867940,
+    "requiresNetworkForInstall": true,
+    "offlineAfterInstall": true,
+    "payloadRetainedAfterInstall": false,
+    "resumableDownload": false
+  },
+  "publisherSignature": {
+    "available": false,
+    "trustAnchor": "The manifest is bundled in the signed VerseWeb application. The payload is pinned to an immutable upstream Git commit and checked against its SHA-256 digest and Git blob SHA-1 before import.",
+    "policy": "Do not accept user-supplied or arbitrary remote resource packs without a separate publisher-signature verification design."
+  }
+}

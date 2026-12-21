@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "resourceId": "org.verset.bible.kjv",
+  "source": {
+    "repository": "https://github.com/aruljohn/Bible-kjv",
+    "commit": "a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9",
+    "treeSha": "a9aa4e55afbb3e095f57e4b14cd1f22c5ee8d7c9",
+    "bookIndex": {
+      "path": "Books.json",
+      "gitBlobSha": "836014e87b0e5a030639f6307aaa766244bf7090"
+    },
+    "license": {
+      "path": "LICENSE",
+      "gitBlobSha": "09535147732132098824ec31c066ac2a3109c51e",
+      "spdxId": "MIT"
+    },
+    "books": [
+      {
+        "path": "1Chronicles.json",
+        "gitBlobSha": "833d695e566689a91d8f091391fb12036837f730"
+      },
+      {
+        "path": "1Corinthians.json",
+        "gitBlobSha": "8da70a3fc8b95bf0a549215cb41f81178e509679"
+      },
+      {
+        "path": "1John.json",
+        "gitBlobSha": "c5e4a8226a8527bab2bd342ebac222f4ae1b34dd"
+      },
+      {
+        "path": "1Kings.json",
+        "gitBlobSha": "57938ae93f622abe888470e5a06eccf15728a675"
+      },
+      {
+        "path": "1Peter.json",
+        "gitBlobSha": "ce47dd937dd22cf6a35c09e1902550c65918f372"
+      },
+      {
+        "path": "1Samuel.json",
+        "gitBlobSha": "815271af29602f44e507c1020e3da12edc610000"
+      },
+      {
+        "path": "1Thessalonians.json",
+        "gitBlobSha": "6f340750a22170f49be2a8c94703312beb5d08fc"
+      },
+      {
+        "path": "1Timothy.json",
+        "gitBlobSha": "49beda545c169bd56ec6a0fb2a3dae07c701c099"
+      },
+      {
+        "path": "2Chronicles.json",
+        "gitBlobSha": "02f61121126820627c8e197f051e1df0496f417b"
+      },
+      {
+        "path": "2Corinthians.json",
+        "gitBlobSha": "941b53414b4dcbe120b4e6d2757bb1627edbdfe8"
+      },
+      {
+        "path": "2John.json",
+        "gitBlobSha": "45e69c14600a4dd64ab30978ec7af0fef2d1f3ad"
+      },
+      {
+        "path": "2Kings.json",
+        "gitBlobSha": "b1fe10366baba998b75b567e0e6f8bf5b525b360"
+      },
+      {
+        "path": "2Peter.json",
+        "gitBlobSha": "abd75e0a01496e90e043341363d98178967c8888"
+      },
+      {
+        "path": "2Samuel.json",
+        "gitBlobSha": "4a2510e78a9a70e8d802d8825b60ff63239b39e1"
+      },
+      {
+        "path": "2Thessalonians.json",
+        "gitBlobSha": "3727b5b589cd45f23a16f1297206e3398d77514f"
+      },
+      {
+        "path": "2Timothy.json",
+        "gitBlobSha": "cb3bb187d37c871661e5505c140a73a6b2495a09"
+      },
+      {
+        "path": "3John.json",
+        "gitBlobSha": "6dc94fd47566c59491dd997f25d60defab763328"
+      },
+      {
+        "path": "Acts.json",
+        "gitBlobSha": "d7aa9aabe3fdc747c8014223b8519f46cce93438"
+      },
+      {
+        "path": "Amos.json",
+        "gitBlobSha": "04035cecd5a797e81443fbfc72a40deeb0e748e7"
+      },
+      {
+        "path": "Colossians.json",
+        "gitBlobSha": "69c725be21d87852b46fd39790d1eb4b1dee38a2"
+      },
+      {
+        "path": "Daniel.json",
+        "gitBlobSha": "c9c8ce736ad176593643a76e15d7f46b704081e1"
+      },
+      {
+        "path": "Deuteronomy.json",
+        "gitBlobSha": "26b399006eba6e2c388b8c6f721ad3e6bde28c7c"
+      },
+      {
+        "path": "Ecclesiastes.json",
+        "gitBlobSha": "a18829024fc904e646f56136bf26030d9f0d5acc"
+      },
+      {
+        "path": "Ephesians.json",
+        "gitBlobSha": "0310a9ba3371b3f34cfd733b89aae02a292d1ba1"
+      },
+      {
+        "path": "Esther.json",
+        "gitBlobSha": "6d0a9cbfe7273b366579f62374515baa727186c8"
+      },
+      {
+        "path": "Exodus.json",
+        "gitBlobSha": "f0dde712afdea89a1f4c97fe1e784941c061b03a"
+      },
+      {
+        "path": "Ezekiel.json",
+        "gitBlobSha": "8295b1c01c36f132e054a49ac851c7342a88dcdc"
+      },
+      {
+        "path": "Ezra.json",
+        "gitBlobSha": "f5cfc6d74969cfbbd49188ee62755ede985580b9"
+      },
+      {
+        "path": "Galatians.json",
+        "gitBlobSha": "958fba1cf96de0a786b3f1f5e664b9e799691742"
+      },
+      {
+        "path": "Genesis.json",
+        "gitBlobSha": "99266086fc538315168650256b5edf765970d2ad"
+      },
+      {
+        "path": "Habakkuk.json",
+        "gitBlobSha": "0aa8503cf03e1074aa201cb1e9f432250a7ee721"
+      },
+      {
+        "path": "Haggai.json",
+        "gitBlobSha": "54386229b4a5307ff1575d2e8b0a5303c2aa0b40"
+      },
+      {
+        "path": "Hebrews.json",
+        "gitBlobSha": "e493774bd077b522d0262384019a10c422c4bfd9"
+      },
+      {
+        "path": "Hosea.json",
+        "gitBlobSha": "1589c4cb9e7fb20028ca38e974002d6fd64faa33"
+      },
+      {
+        "path": "Isaiah.json",
+        "gitBlobSha": "e8ce32ca7356482b1497b891eedee5003fbf473b"
+      },
+      {
+        "path": "James.json",
+        "gitBlobSha": "fecafe17f9069b7d862a8bf391b5fb5eb1c50b0f"
+      },
+      {
+        "path": "Jeremiah.json",
+        "gitBlobSha": "0c6ecfd84126f519a9638512bf12ed179cc94520"
+      },
+      {
+        "path": "Job.json",
+        "gitBlobSha": "56f0ffd41c54d8132f336ce27e160baab296248f"
+      },
+      {
+        "path": "Joel.json",
+        "gitBlobSha": "bedb23facc3f522abe6172701bbaab41c87e0bae"
+      },
+      {
+        "path": "John.json",
+        "gitBlobSha": "ee39d28f58e10db68d3e00840a3d0114448ae1a0"
+      },
+      {
+        "path": "Jonah.json",
+        "gitBlobSha": "bea21d3dd0472bc942e2ee328d0a5883b3675608"
+      },
+      {
+        "path": "Joshua.json",
+        "gitBlobSha": "9417fbdc99e4e30cefebc19c7668036398903887"
+      },
+      {
+        "path": "Jude.json",
+        "gitBlobSha": "927cb05574f54b1396bca10fc6948b8274748abb"
+      },
+      {
+        "path": "Judges.json",
+        "gitBlobSha": "d12d0ca9fbca179844d66fe2d8eae3189135c2b7"
+      },
+      {
+        "path": "Lamentations.json",
+        "gitBlobSha": "11e0737a402183cd8e261ddda1a4959769d0f245"
+      },
+      {
+        "path": "Leviticus.json",
+        "gitBlobSha": "702c0143a0b53a50e31ea26dd2ddecfcccc340a8"
+      },
+      {
+        "path": "Luke.json",
+        "gitBlobSha": "4f820cd2d0c853f397fa1b69cc8ab54a273219b4"
+      },
+      {
+        "path": "Malachi.json",
+        "gitBlobSha": "f98460592f67994d6c3b991317688bc44cbd7761"
+      },
+      {
+        "path": "Mark.json",
+        "gitBlobSha": "5e0af851418fe809a01c60e9629e652394e7c01d"
+      },
+      {
+        "path": "Matthew.json",
+        "gitBlobSha": "f2e76feed97443975a5d20023a6f965085a77083"
+      },
+      {
+        "path": "Micah.json",
+        "gitBlobSha": "ddde38f23bea3065582d3a010d0354ccd060c044"
+      },
+      {
+        "path": "Nahum.json",
+        "gitBlobSha": "f17a8d0f4d8114e5873cdf65314d69774aed2d54"
+      },
+      {
+        "path": "Nehemiah.json",
+        "gitBlobSha": "7a86567d7a36cd893be402591853da1f985b6678"
+      },
+      {
+        "path": "Numbers.json",
+        "gitBlobSha": "fb105f91b043883620ff1431119a1dd500e51053"
+      },
+      {
+        "path": "Obadiah.json",
+        "gitBlobSha": "10a658f37a12b184021e91854bf859a7ffe8c74f"
+      },
+      {
+        "path": "Philemon.json",
+        "gitBlobSha": "fe55e47db3c01f5c2f61452448ed4b3613b03f5f"
+      },
+      {
+        "path": "Philippians.json",
+        "gitBlobSha": "ebff51c3ca0267c3f39c10ee86f343e3a3191ef7"
+      },
+      {
+        "path": "Proverbs.json",
+        "gitBlobSha": "1ca40bf0379bb5ab4aabf8e8e1075d6fa57b7448"
+      },
+      {
+        "path": "Psalms.json",
+        "gitBlobSha": "d221e0bad586a656349457259c818aab9b6a1700"
+      },
+      {
+        "path": "Revelation.json",
+        "gitBlobSha": "01e3dbb8b792ef6343395ab1b0e98880e5756b66"
+      },
+      {
+        "path": "Romans.json",
+        "gitBlobSha": "af208923871a77beb54e142fc7941464932c4a6b"
+      },
+      {
+        "path": "Ruth.json",
+        "gitBlobSha": "124faf2e8a2d9868b15970790511c8a66c607c71"
+      },
+      {
+        "path": "SongofSolomon.json",
+        "gitBlobSha": "56693671e73be368e45a9e6c2823eed620f003b2"
+      },
+      {
+        "path": "Titus.json",
+        "gitBlobSha": "ca8e931618f396bd1f2a66da7b4cca879bac4f2b"
+      },
+      {
+        "path": "Zechariah.json",
+        "gitBlobSha": "4134641931c533e2ef08b459c101cd521e8c6095"
+      },
+      {
+        "path": "Zephaniah.json",
+        "gitBlobSha": "d395ee2b9376363d9d04fff2f151459d0af92f5d"
+      }
+    ]
+  },
+  "verification": {
+    "method": "Exact bookIndex/chapter/verse key and case-sensitive verse-text comparison across all source book files",
+    "comparedDataCommit": "c7931d0ce6be39f039d50da59f1df909066a969c",
+    "dataFilesUnchangedAtLicensedCommit": true,
+    "upstreamBookFileCount": 66,
+    "localBookCount": 66,
+    "localVerseCount": 31102,
+    "upstreamVerseCount": 31102,
+    "missingRecords": 0,
+    "extraRecords": 0,
+    "duplicateSourceKeys": 0,
+    "duplicateLocalKeys": 0,
+    "textDifferences": 0,
+    "bookOrderMatches": true,
+    "verifiedAt": "2026-12-13"
+  },
+  "notes": [
+    "All 66 per-book JSON Git blob IDs are identical between the compared data commit and the MIT-license commit.",
+    "The MIT notice applies to the upstream dataset repository files. It does not resolve all territory-specific rights in the underlying Authorized Version text."
+  ]
+}

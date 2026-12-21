@@ -7,66 +7,68 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-private val MIGRATION_1_2 = object : Migration(1, 2) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS reading_history (
-                bookIndex INTEGER NOT NULL PRIMARY KEY,
-                book TEXT NOT NULL,
-                chapter INTEGER NOT NULL,
-                viewedAt INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-    }
-}
-
-// Backs a unique index on tags.name (see Tag.kt) so getOrCreateTag()'s check-then-insert
-// can't create duplicate tags. Any tags that already share a name are merged first —
-// their verse_tag_entries get repointed to the surviving (lowest-id) row — since a plain
-// CREATE UNIQUE INDEX would otherwise fail on existing duplicate data.
-private val MIGRATION_2_3 = object : Migration(2, 3) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL(
-            """
-            UPDATE verse_tag_entries
-            SET tagId = (
-                SELECT MIN(t2.id) FROM tags t2
-                WHERE t2.name = (SELECT t1.name FROM tags t1 WHERE t1.id = verse_tag_entries.tagId)
-            )
-            WHERE tagId IN (SELECT id FROM tags WHERE id NOT IN (SELECT MIN(id) FROM tags GROUP BY name))
-            """.trimIndent()
-        )
-        db.execSQL("DELETE FROM tags WHERE id NOT IN (SELECT MIN(id) FROM tags GROUP BY name)")
-        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_tags_name ON tags(name)")
-    }
-}
-
 @Database(
-    entities = [Verse::class, BookMeta::class, Tag::class, VerseTagEntry::class, ReadingHistoryEntry::class],
-    version = 3,
+    entities = [
+        ResourceEntity::class, ResourceReleaseEntity::class, ReferenceSchemeEntity::class,
+        CanonProfileEntity::class, BookEntity::class, BookAliasEntity::class,
+        CanonProfileBookEntity::class, BibleEditionEntity::class, PassageAnchorEntity::class,
+        TextUnitEntity::class, TextUnitFtsEntity::class, SurfaceTermEntity::class,
+        ProvenanceSourceEntity::class, ProvenanceRecordEntity::class, ResourceNodeEntity::class,
+        RelationshipEdgeEntity::class, RelationshipEvidenceEntity::class,
+        PassageAlignmentGroupEntity::class, PassageAlignmentMemberEntity::class,
+        StudyTargetEntity::class, StudyNoteEntity::class, NoteTargetEntity::class,
+        TagEntity::class, TagAssignmentEntity::class, BookmarkEntity::class, HighlightEntity::class,
+        StudyCollectionEntity::class, CollectionItemEntity::class, ReadingEventEntity::class,
+        ReadingPositionEntity::class, StudySessionEntity::class, SessionTargetEntity::class,
+        StudyWorkspaceStateEntity::class, PersonalRelationshipEntity::class
+    ],
+    version = 2,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun verseDao(): VerseDao
+    abstract fun resourceDao(): ResourceDao
     abstract fun bookDao(): BookDao
+    abstract fun verseDao(): VerseDao
     abstract fun tagDao(): TagDao
+    abstract fun studyTargetDao(): StudyTargetDao
+    abstract fun studyNoteDao(): StudyNoteDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun highlightDao(): HighlightDao
+    abstract fun studyCollectionDao(): StudyCollectionDao
+    abstract fun personalRelationshipDao(): PersonalRelationshipDao
+    abstract fun readingPositionDao(): ReadingPositionDao
+    abstract fun studySessionDao(): StudySessionDao
+    abstract fun studyWorkspaceStateDao(): StudyWorkspaceStateDao
+    abstract fun tagAssignmentDao(): TagAssignmentDao
     abstract fun entryDao(): VerseTagEntryDao
     abstract fun historyDao(): ReadingHistoryDao
+    abstract fun referenceSchemeDao(): ReferenceSchemeDao
+    abstract fun editionDao(): EditionDao
+    abstract fun provenanceDao(): ProvenanceDao
+    abstract fun surfaceTermDao(): SurfaceTermDao
+    abstract fun resourceGraphDao(): ResourceGraphDao
 
     companion object {
-        @Volatile private var INSTANCE: AppDatabase? = null
+        @Volatile private var instance: AppDatabase? = null
+
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE resource_releases ADD COLUMN contentSha256 TEXT"
+                )
+            }
+        }
 
         fun get(context: Context): AppDatabase =
-            INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "verset.db"
+                    "verset-v2.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .build().also { INSTANCE = it }
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

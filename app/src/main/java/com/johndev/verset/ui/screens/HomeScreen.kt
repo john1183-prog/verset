@@ -15,12 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.ReadingHistoryEntry
-import com.johndev.verset.data.VerseTagEntry
 import com.johndev.verset.repository.BibleRepository
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
-import kotlin.random.Random
 
 /**
  * "Verse of the day" is picked from your own saved/tagged verses — not the
@@ -35,7 +33,6 @@ import kotlin.random.Random
  */
 @Composable
 fun HomeScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int, chapter: Int) -> Unit) {
-    val entries by repository.allEntriesFlow().collectAsState(initial = emptyList())
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
     val history by repository.historyFlow().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -43,26 +40,26 @@ fun HomeScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int, ch
 
     var shuffleSeed by remember { mutableStateOf(0) }
     val todayKey = remember { System.currentTimeMillis() / 86_400_000L }
-
-    val picked: VerseTagEntry? = remember(entries, shuffleSeed) {
-        if (entries.isEmpty()) null
-        else {
-            val seed = if (shuffleSeed == 0) todayKey else todayKey * 1000 + shuffleSeed
-            entries[Random(seed).nextInt(entries.size)]
-        }
+    val selectionSeed = if (shuffleSeed == 0) todayKey else todayKey * 1_000L + shuffleSeed
+    val dailySelectionFlow = remember(repository, selectionSeed) {
+        repository.dailyVerseEntryFlow(selectionSeed)
     }
+    val dailySelection by dailySelectionFlow.collectAsState(initial = null)
+    val picked = dailySelection?.entry
     val pickedTagName = picked?.let { p -> tags.find { it.id == p.tagId }?.name }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("Verse of the Day", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(24.dp))
 
-        if (entries.isEmpty()) {
+        if (dailySelection == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (picked == null) {
             Text(
-                "Nothing saved yet. Tag a verse in Read and it'll start showing up here.",
+                "No complete tagged Scripture passages yet. Tag a verse in Read and it will appear here.",
                 style = MaterialTheme.typography.bodyMedium
             )
-        } else if (picked != null) {
+        } else {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
                     if (pickedTagName != null) {

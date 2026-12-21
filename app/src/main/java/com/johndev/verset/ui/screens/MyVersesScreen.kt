@@ -1,8 +1,12 @@
 package com.johndev.verset.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,9 +23,12 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import android.os.Build
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.data.Tag
@@ -30,9 +37,13 @@ import com.johndev.verset.export.ImageAlign
 import com.johndev.verset.export.ImageCardExporter
 import com.johndev.verset.export.ImageFont
 import com.johndev.verset.export.PdfExporter
+import com.johndev.verset.export.PdfTheme
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -41,16 +52,22 @@ import kotlinx.coroutines.withContext
 fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int, chapter: Int) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
-    val allEntries by repository.allEntriesFlow().collectAsState(initial = emptyList())
     var selectedTagId by rememberSaveable { mutableStateOf<Long?>(null) }
     val selectedTag = tags.find { it.id == selectedTagId }
     var showAllVerses by rememberSaveable { mutableStateOf(false) }
+    val allEntriesFlow = remember(repository, showAllVerses, selectedTagId) {
+        if (showAllVerses && selectedTagId == null) repository.allEntriesFlow()
+        else flowOf(emptyList<VerseTagEntry>())
+    }
+    val allEntries by allEntriesFlow.collectAsState(initial = emptyList())
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var themePickerFor by remember { mutableStateOf<VerseTagEntry?>(null) }
     var exportDraft by remember { mutableStateOf<ExportDraft?>(null) }
     var pdfExportRequest by remember { mutableStateOf<PdfExportRequest?>(null) }
+    var pendingPdfExport by remember { mutableStateOf<Pair<PdfExportRequest, PdfTheme>?>(null) }
+    var pendingImageExport by remember { mutableStateOf<ExportDraft?>(null) }
     var multiExportRequest by remember { mutableStateOf<MultiExportRequest?>(null) }
 
     // Selection mode lets you pick several saved verses and export them together as one
@@ -66,16 +83,114 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
     }
 
     var isExporting by remember { mutableStateOf(false) }
+    var exportProgressLabel by remember { mutableStateOf("Preparing export…") }
+    var isPreparingAllVersesExport by remember { mutableStateOf(false) }
 
-    fun runPdfExport(request: PdfExportRequest, theme: com.johndev.verset.export.PdfTheme) {
+    val pdfExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val pending = pendingPdfExport
+        pendingPdfExport = null
+        if (uri != null && pending != null) {
+            scope.launch {
+                isExporting = true
+                exportProgressLabel = "Generating your PDF…"
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the selected PDF destination.")
+                        output.use {
+                            PdfExporter.export(it, pending.first.title, pending.first.entries, pending.second)
+                        }
+                    }
+                    snackbarHostState.showSnackbar("PDF saved.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    snackbarHostState.showSnackbar(
+                        failure.message ?: "PDF export failed. Choose another destination and retry."
+                    )
+                } finally {
+                    isExporting = false
+                }
+            }
+        }
+    }
+
+    val imageExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val draft = pendingImageExport
+        pendingImageExport = null
+        if (uri != null && draft != null) {
+            scope.launch {
+                isExporting = true
+                exportProgressLabel = "Generating your image…"
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the selected image destination.")
+                        output.use {
+                            check(
+                                ImageCardExporter.exportTo(
+                                    it, draft.items, draft.note, draft.tagLabel,
+                                    draft.theme, draft.font, draft.align
+                                )
+                            ) { "No image content was available to export." }
+                        }
+                    }
+                    snackbarHostState.showSnackbar("Image saved.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    snackbarHostState.showSnackbar(
+                        failure.message ?: "Image export failed. Choose another destination and retry."
+                    )
+                } finally {
+                    isExporting = false
+                    exitSelection()
+                }
+            }
+        }
+    }
+
+    fun runImageExport(draft: ExportDraft) {
+        if (Build.VERSION.SDK_INT < 29) {
+            pendingImageExport = draft
+            imageExportLauncher.launch(ImageCardExporter.suggestedFileName(draft.tagLabel))
+            return
+        }
+
         scope.launch {
             isExporting = true
-            val ok = withContext(Dispatchers.IO) {
-                PdfExporter.export(context, request.title, request.entries, theme) != null
+            exportProgressLabel = "Generating your image…"
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    ImageCardExporter.export(
+                        context, draft.items, draft.note, draft.tagLabel,
+                        draft.theme, draft.font, draft.align
+                    ) != null
+                }
+                snackbarHostState.showSnackbar(
+                    if (saved) "Saved image to Pictures/VerseWeb."
+                    else "Image export failed."
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                snackbarHostState.showSnackbar(
+                    failure.message ?: "Image export failed. Try another destination."
+                )
+            } finally {
+                isExporting = false
+                exitSelection()
             }
-            isExporting = false
-            snackbarHostState.showSnackbar(if (ok) "Saved PDF to Downloads/Verset" else "Export failed")
         }
+    }
+
+    fun runPdfExport(request: PdfExportRequest, theme: PdfTheme) {
+        pendingPdfExport = request to theme
+        pdfExportLauncher.launch(PdfExporter.suggestedFileName(request.title))
     }
 
     fun beginExport(entry: VerseTagEntry, tagLabel: String, theme: com.johndev.verset.export.CardTheme) {
@@ -113,10 +228,37 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                                         )
                                     }
                                 }
-                                IconButton(onClick = {
-                                    val pairs = allEntries.mapNotNull { e -> tags.find { it.id == e.tagId }?.let { e to it } }
-                                    pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
-                                }) { Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export everything as PDF") }
+                                IconButton(
+                                    enabled = !isPreparingAllVersesExport,
+                                    onClick = {
+                                        scope.launch {
+                                            isPreparingAllVersesExport = true
+                                            try {
+                                                val entries = repository.allEntriesFlow().first()
+                                                val pairs = entries.mapNotNull { entry ->
+                                                    tags.find { it.id == entry.tagId }?.let { entry to it }
+                                                }
+                                                if (pairs.isEmpty()) {
+                                                    snackbarHostState.showSnackbar("No saved verses to export.")
+                                                } else {
+                                                    pdfExportRequest = PdfExportRequest("All Saved Verses", pairs)
+                                                }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Exception) {
+                                                snackbarHostState.showSnackbar("Could not load saved verses for export.")
+                                            } finally {
+                                                isPreparingAllVersesExport = false
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    if (isPreparingAllVersesExport) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export everything as PDF")
+                                    }
+                                }
                             }
                         }
                         if (selectionMode && showAllVerses) {
@@ -420,15 +562,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                     onDismiss = { exportDraft = null },
                     onExport = { edited ->
                         exportDraft = null
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                ImageCardExporter.export(
-                                    context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                                ) != null
-                            }
-                            snackbarHostState.showSnackbar(if (ok) "Saved image to Pictures/Verset" else "Export failed")
-                            exitSelection()
-                        }
+                        runImageExport(edited)
                     }
                 )
             }
@@ -451,7 +585,7 @@ fun MyVersesScreen(repository: BibleRepository, onReadInContext: (bookIndex: Int
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(16.dp))
-                            Text("Generating your PDF, this may take a moment.")
+                            Text(exportProgressLabel)
                         }
                     },
                     confirmButton = {}
@@ -475,6 +609,7 @@ internal data class MultiExportRequest(
 private fun SingleChoiceSegment(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     Row(
         Modifier
+            .selectableGroup()
             .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
             .padding(4.dp)
     ) {
@@ -482,7 +617,11 @@ private fun SingleChoiceSegment(options: List<String>, selectedIndex: Int, onSel
             val selected = i == selectedIndex
             Box(
                 Modifier
-                    .clickable { onSelect(i) }
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(i) }
+                    )
                     .background(
                         if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
                         androidx.compose.foundation.shape.RoundedCornerShape(16.dp)

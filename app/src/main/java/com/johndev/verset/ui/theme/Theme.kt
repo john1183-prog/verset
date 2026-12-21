@@ -15,17 +15,19 @@ import androidx.compose.ui.unit.sp
 val VersetNavy = Color(0xFF1B2A4A)
 val VersetCream = Color(0xFFF4E9CD)
 val VersetGold = Color(0xFFC9A24B)
+val VersetBronze = Color(0xFF765A1A)
+val VersetLightBlue = Color(0xFFB8C8E8)
 
 private val LightColors = lightColorScheme(
     primary = VersetNavy,
-    secondary = VersetGold,
+    secondary = VersetBronze,
     background = VersetCream,
     surface = Color.White
 )
 
 private val DarkColors = darkColorScheme(
     primary = VersetGold,
-    secondary = VersetNavy,
+    secondary = VersetLightBlue,
     background = Color(0xFF10182B),
     surface = Color(0xFF1B2A4A)
 )

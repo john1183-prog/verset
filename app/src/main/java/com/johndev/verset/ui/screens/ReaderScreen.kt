@@ -8,13 +8,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
@@ -27,14 +30,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.data.CrossReferenceLoadState
+import com.johndev.verset.data.CrossReferencePackPhase
+import com.johndev.verset.data.CrossReferenceView
 import com.johndev.verset.data.Prefs
+import com.johndev.verset.data.StudySessionView
 import com.johndev.verset.data.Verse
 import com.johndev.verset.data.verseId
 import com.johndev.verset.export.CardTheme
@@ -43,10 +54,17 @@ import com.johndev.verset.export.ImageCardExporter
 import com.johndev.verset.export.ImageFont
 import com.johndev.verset.export.VerseCardItem
 import com.johndev.verset.repository.BibleRepository
+import com.johndev.verset.repository.StudyRepository
+import com.johndev.verset.repository.StudyTargetInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * @param jumpTarget when non-null, the reader jumps to this (bookIndex, chapter)
@@ -57,18 +75,27 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ReaderScreen(
     repository: BibleRepository,
+    books: List<BookMeta>,
+    studyRepository: StudyRepository,
     prefs: Prefs,
     jumpTarget: Pair<Int, Int>? = null,
+    jumpVerse: Int? = null,
+    jumpWord: String? = null,
+    onOpenGlobalSearch: () -> Unit = {},
     onJumpConsumed: () -> Unit = {}
 ) {
-    val books by repository.booksFlow().collectAsState(initial = emptyList())
     var bookIndex by rememberSaveable { mutableStateOf(prefs.lastBookIndex) }
     var chapter by rememberSaveable { mutableStateOf(prefs.lastChapter) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var verseToTag by remember { mutableStateOf<Verse?>(null) }
+    var verseToStudy by remember { mutableStateOf<Verse?>(null) }
+    var wordListVerse by remember { mutableStateOf<Verse?>(null) }
+    var wordInspector by remember { mutableStateOf<Pair<Verse, String>?>(null) }
+    var crossReferenceVerse by remember { mutableStateOf<Verse?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchThisBookOnly by rememberSaveable { mutableStateOf(false) }
+    var continuousReading by rememberSaveable { mutableStateOf(prefs.continuousReading) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -90,8 +117,10 @@ fun ReaderScreen(
     }
     suspend fun autoTagSelected(selected: List<Verse>) {
         if (!prefs.autoTagOnShare) return
-        val sharedTag = repository.getOrCreateTag("Shared", "#6B4A8B")
-        selected.forEach { repository.saveEntry(it, sharedTag.id, "") }
+        val sharedTag = studyRepository.getOrCreateTag("Shared", "#6B4A8B")
+        selected.forEach {
+            studyRepository.saveTagAssignment(StudyTargetInput.fromVerse(it), sharedTag.id)
+        }
     }
     fun shareSelectedAsText(selected: List<Verse>) {
         if (selected.isEmpty()) return
@@ -134,15 +163,17 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(jumpTarget) {
-        jumpTarget?.let { (b, c) ->
-            bookIndex = b
-            chapter = c
-            prefs.lastBookIndex = b
-            prefs.lastChapter = c
-            onJumpConsumed()
-        }
+    var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
+    var pendingWordToInspect by remember { mutableStateOf<String?>(null) }
+    var pendingReadingOffset by remember { mutableStateOf(0f) }
+    var sessions by remember { mutableStateOf<List<StudySessionView>?>(null) }
+    LaunchedEffect(studyRepository) {
+        studyRepository.sessionsFlow().collect { sessions = it }
     }
+    val sessionsLoaded = sessions != null
+    val activeSessionId = sessions?.firstOrNull { it.status == "active" }?.sessionId
+    val readingScopeKey = activeSessionId ?: "default"
+    var restoredReadingScopeKey by remember { mutableStateOf<String?>(null) }
 
     var debouncedQuery by remember { mutableStateOf("") }
     LaunchedEffect(searchQuery) {
@@ -150,47 +181,242 @@ fun ReaderScreen(
         debouncedQuery = searchQuery
     }
 
-    val verses by repository.chapterFlow(bookIndex, chapter).collectAsState(initial = emptyList())
-    val taggedIdsList by repository.taggedVerseIds().collectAsState(initial = emptyList())
-    val taggedIds = remember(taggedIdsList) { taggedIdsList.toSet() }
+    val versesFlow = if (continuousReading) {
+        remember(bookIndex) { repository.bookFlow(bookIndex) }
+    } else {
+        remember(bookIndex, chapter) { repository.chapterFlow(bookIndex, chapter) }
+    }
+    val verses by versesFlow.collectAsState(initial = emptyList())
+    // Reader decorations are scoped to the current chapter/book rather than
+    // materializing every saved tag and highlight in the user's library. Filtering
+    // by snapshot metadata also avoids huge bind lists on books like Psalms.
+    val readerChapterScope = if (continuousReading) null else chapter
+    val taggedTargetKeys by remember(bookIndex, readerChapterScope) {
+        studyRepository.taggedTargetKeysInReaderScopeFlow(bookIndex, readerChapterScope)
+    }.collectAsState(initial = emptyList())
+    val taggedTargetKeySet = remember(taggedTargetKeys) { taggedTargetKeys.toSet() }
+    val highlights by remember(bookIndex, readerChapterScope) {
+        studyRepository.highlightsInReaderScopeFlow(bookIndex, readerChapterScope)
+    }.collectAsState(initial = emptyList())
+    val highlightsByTarget = remember(highlights) { highlights.groupBy { it.targetKey } }
     val currentBook = books.find { it.bookIndex == bookIndex }
 
     var searchResults by remember { mutableStateOf<List<Verse>>(emptyList()) }
     var searchTotalCount by remember { mutableStateOf(0) }
     var searchCorrections by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var searchLoading by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var readerSearchGeneration by remember { mutableStateOf(0) }
+    var readerSearchRetry by rememberSaveable { mutableStateOf(0) }
 
-    LaunchedEffect(debouncedQuery, searchThisBookOnly, bookIndex) {
+    LaunchedEffect(debouncedQuery, searchThisBookOnly, bookIndex, readerSearchRetry) {
+        val generation = readerSearchGeneration + 1
+        readerSearchGeneration = generation
         val trimmed = debouncedQuery.trim()
         if (trimmed.length < 3) {
-            searchResults = emptyList(); searchTotalCount = 0; searchCorrections = emptyMap()
+            searchResults = emptyList()
+            searchTotalCount = 0
+            searchCorrections = emptyMap()
+            searchLoading = false
+            searchError = null
             return@LaunchedEffect
         }
         searchLoading = true
-        val result = repository.searchVerses(trimmed, if (searchThisBookOnly) bookIndex else null)
-        searchResults = result.verses
-        searchTotalCount = result.totalCount
-        searchCorrections = result.correctedWords
-        searchLoading = false
+        searchError = null
+        try {
+            val result = repository.searchVerses(trimmed, if (searchThisBookOnly) bookIndex else null)
+            if (generation != readerSearchGeneration) return@LaunchedEffect
+            searchResults = result.verses
+            searchTotalCount = result.totalCount
+            searchCorrections = result.correctedWords
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (generation == readerSearchGeneration) {
+                searchResults = emptyList()
+                searchTotalCount = 0
+                searchCorrections = emptyMap()
+                searchError = failure.message ?: "Scripture search failed."
+                android.util.Log.w("VersetReader", "Scripture search failed.", failure)
+            }
+        } finally {
+            if (generation == readerSearchGeneration) searchLoading = false
+        }
     }
 
     val referenceMatch = remember(searchQuery, books) { parseReference(searchQuery, books) }
     val isLoadingBible by com.johndev.verset.data.BibleLoadState.isLoading.collectAsState()
+    val bibleLoadError by com.johndev.verset.data.BibleLoadState.errorMessage.collectAsState()
 
     // Scroll-to + temporary highlight when arriving via search/reference jump
     var scrollToVerse by remember { mutableStateOf<Int?>(null) }
-    var highlightedVerseId by remember { mutableStateOf<Long?>(null) }
-    val listState = rememberLazyListState()
-    LaunchedEffect(scrollToVerse, verses) {
-        val target = scrollToVerse ?: return@LaunchedEffect
-        if (verses.isEmpty()) return@LaunchedEffect
-        val idx = verses.indexOfFirst { it.verse == target }
-        if (idx >= 0) {
-            listState.animateScrollToItem(idx)
-            highlightedVerseId = verseId(bookIndex, chapter, target)
-            scrollToVerse = null
+    LaunchedEffect(pendingVerseToScroll) {
+        pendingVerseToScroll?.let { target ->
+            scrollToVerse = target
+            pendingVerseToScroll = null
         }
     }
+    var highlightedVerseId by remember { mutableStateOf<Long?>(null) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(jumpTarget, jumpVerse, jumpWord, activeSessionId, books, sessionsLoaded) {
+        // Resolve the active session before consuming an external navigation
+        // request, otherwise a late session emission could overwrite that jump
+        // with an older saved position.
+        if (!sessionsLoaded || (jumpTarget != null && jumpVerse != null && books.isEmpty())) {
+            return@LaunchedEffect
+        }
+        val scopeKey = activeSessionId ?: "default"
+        if (jumpTarget != null) {
+            val (targetBook, targetChapter) = jumpTarget
+            bookIndex = targetBook
+            chapter = targetChapter
+            prefs.lastBookIndex = targetBook
+            prefs.lastChapter = targetChapter
+            pendingVerseToScroll = jumpVerse
+            pendingWordToInspect = jumpWord
+            pendingReadingOffset = 0f
+
+            // A resumed session may navigate to the same saved passage. Restore
+            // its within-chapter offset only when the requested reference matches.
+            if (jumpVerse != null) {
+                val saved = studyRepository.readingPositionSnapshotFlow(
+                    com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                    activeSessionId
+                ).first()
+                if (saved != null && saved.readingMode in setOf("chapter", "continuous")) {
+                    val savedReference = parseReference(saved.referenceSnapshot, books)
+                    if (
+                        savedReference != null &&
+                        savedReference.book.bookIndex == targetBook &&
+                        savedReference.chapter == targetChapter &&
+                        savedReference.verse == jumpVerse
+                    ) {
+                        continuousReading = saved.readingMode == "continuous"
+                        prefs.continuousReading = continuousReading
+                        pendingReadingOffset = saved.scrollOffset
+                    }
+                }
+            }
+            restoredReadingScopeKey = scopeKey
+            onJumpConsumed()
+        } else if (
+            sessions != null &&
+            restoredReadingScopeKey != scopeKey &&
+            books.isNotEmpty()
+        ) {
+            val saved = studyRepository.readingPositionSnapshotFlow(
+                com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                activeSessionId
+            ).first()
+            if (saved != null && saved.readingMode in setOf("chapter", "continuous")) {
+                val savedReference = parseReference(saved.referenceSnapshot, books)
+                if (savedReference != null) {
+                    continuousReading = saved.readingMode == "continuous"
+                    prefs.continuousReading = continuousReading
+                    bookIndex = savedReference.book.bookIndex
+                    chapter = savedReference.chapter
+                    prefs.lastBookIndex = savedReference.book.bookIndex
+                    prefs.lastChapter = savedReference.chapter
+                    pendingVerseToScroll = savedReference.verse
+                    pendingReadingOffset = saved.scrollOffset
+                }
+            }
+            restoredReadingScopeKey = scopeKey
+        }
+    }
+
+    LaunchedEffect(pendingVerseToScroll) {
+        pendingVerseToScroll?.let { target ->
+            scrollToVerse = target
+            pendingVerseToScroll = null
+        }
+    }
+
+    LaunchedEffect(scrollToVerse, verses, chapter) {
+        val target = scrollToVerse ?: return@LaunchedEffect
+        if (verses.isEmpty()) return@LaunchedEffect
+        val idx = verses.indexOfFirst {
+            it.chapter == chapter && it.verse == target
+        }
+        if (idx >= 0) {
+            listState.animateScrollToItem(
+                index = idx,
+                scrollOffset = pendingReadingOffset.roundToInt()
+            )
+            val targetVerse = verses[idx]
+            highlightedVerseId = targetVerse.id
+            pendingWordToInspect?.let { requestedWord ->
+                val matchedWord = Regex("[\\p{L}\\p{N}]+")
+                    .findAll(targetVerse.text)
+                    .firstOrNull { it.value.equals(requestedWord, ignoreCase = true) }
+                if (matchedWord != null) {
+                    wordInspector = targetVerse to matchedWord.value
+                }
+            }
+            pendingWordToInspect = null
+            scrollToVerse = null
+            pendingReadingOffset = 0f
+        }
+    }
+    LaunchedEffect(
+        verses,
+        bookIndex,
+        if (continuousReading) 0 else chapter,
+        activeSessionId,
+        sessionsLoaded,
+        restoredReadingScopeKey,
+        continuousReading,
+        scrollToVerse
+    ) {
+        if (
+            !sessionsLoaded ||
+            verses.isEmpty() ||
+            restoredReadingScopeKey != readingScopeKey ||
+            scrollToVerse != null
+        ) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+            .distinctUntilChanged()
+            .collectLatest { (index, offset) ->
+                val firstVisibleVerse = verses.getOrNull(index) ?: return@collectLatest
+                if (
+                    firstVisibleVerse.bookIndex != bookIndex ||
+                    (!continuousReading && firstVisibleVerse.chapter != chapter) ||
+                    firstVisibleVerse.passageKey.isBlank()
+                ) {
+                    return@collectLatest
+                }
+                // Update the visible chapter immediately in continuous mode. The
+                // debounce below applies only to database writes, not navigation UI.
+                if (continuousReading && chapter != firstVisibleVerse.chapter) {
+                    chapter = firstVisibleVerse.chapter
+                    prefs.lastChapter = firstVisibleVerse.chapter
+                }
+                delay(700)
+                try {
+                    studyRepository.saveReadingPosition(
+                        editionId = com.johndev.verset.data.BibleResourceIds.KJV_EDITION,
+                        target = StudyTargetInput.fromVerse(firstVisibleVerse),
+                        readingMode = if (continuousReading) "continuous" else "chapter",
+                        scrollOffset = offset.toFloat(),
+                        sessionId = activeSessionId
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.w(
+                        "VersetReader",
+                        "Could not save reading position.",
+                        failure
+                    )
+                }
+            }
+    }
+
     LaunchedEffect(highlightedVerseId) {
         if (highlightedVerseId != null) {
             delay(2500)
@@ -211,13 +437,33 @@ fun ReaderScreen(
 
     fun goNext() {
         val book = currentBook ?: return
-        if (chapter < book.chapterCount) goToChapter(bookIndex, chapter + 1)
-        else (books.find { it.bookIndex == bookIndex + 1 } ?: books.firstOrNull())?.let { goToChapter(it.bookIndex, 1) }
+        if (continuousReading) {
+            (books.find { it.bookIndex > bookIndex } ?: books.firstOrNull())?.let {
+                goToChapter(it.bookIndex, 1)
+                scrollToVerse = 1
+            }
+        } else if (chapter < book.chapterCount) {
+            goToChapter(bookIndex, chapter + 1)
+        } else {
+            (books.find { it.bookIndex == bookIndex + 1 } ?: books.firstOrNull())?.let {
+                goToChapter(it.bookIndex, 1)
+            }
+        }
     }
 
     fun goPrevious() {
-        if (chapter > 1) goToChapter(bookIndex, chapter - 1)
-        else (books.find { it.bookIndex == bookIndex - 1 } ?: books.lastOrNull())?.let { goToChapter(it.bookIndex, it.chapterCount) }
+        if (continuousReading) {
+            (books.find { it.bookIndex < bookIndex } ?: books.lastOrNull())?.let {
+                goToChapter(it.bookIndex, it.chapterCount)
+                scrollToVerse = 1
+            }
+        } else if (chapter > 1) {
+            goToChapter(bookIndex, chapter - 1)
+        } else {
+            (books.find { it.bookIndex == bookIndex - 1 } ?: books.lastOrNull())?.let {
+                goToChapter(it.bookIndex, it.chapterCount)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -280,8 +526,22 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showSearch = true }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                    TextButton(onClick = {
+                        // Preserve the exact visible passage and offset when changing
+                        // presentation mode; changing the view must not move the reader.
+                        verses.getOrNull(listState.firstVisibleItemIndex)?.let { visibleVerse ->
+                            chapter = visibleVerse.chapter
+                            prefs.lastChapter = visibleVerse.chapter
+                            scrollToVerse = visibleVerse.verse
+                            pendingReadingOffset = listState.firstVisibleItemScrollOffset.toFloat()
+                        }
+                        continuousReading = !continuousReading
+                        prefs.continuousReading = continuousReading
+                    }) {
+                        Text(if (continuousReading) "Chapter view" else "Continuous")
+                    }
+                    IconButton(onClick = onOpenGlobalSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                     }
                 }
             )
@@ -295,10 +555,15 @@ fun ReaderScreen(
                 searchTotalCount = searchTotalCount,
                 searchCorrections = searchCorrections,
                 searchLoading = searchLoading,
+                searchError = searchError,
+                onRetrySearch = { readerSearchRetry++ },
                 referenceMatch = referenceMatch,
                 onNavigate = { bIdx, ch, verseNum ->
                     goToChapter(bIdx, ch)
-                    if (verseNum != null) scrollToVerse = verseNum
+                    if (verseNum != null || continuousReading) {
+                        pendingReadingOffset = 0f
+                        scrollToVerse = verseNum ?: 1
+                    }
                     showSearch = false
                     searchQuery = ""
                 },
@@ -311,16 +576,65 @@ fun ReaderScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
-                        Text("Setting up your Bible for the first time…", style = MaterialTheme.typography.bodyMedium)
+                        Text("Checking your local Bible data…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (bibleLoadError != null) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "The Bible data could not be prepared.",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Check that you have enough free storage, then retry the local installation.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    com.johndev.verset.data.BibleLoader.loadIfNeeded(
+                                        context,
+                                        com.johndev.verset.data.AppDatabase.get(context)
+                                    )
+                                } catch (error: Exception) {
+                                    com.johndev.verset.data.BibleLoadState.setError(
+                                        error.message ?: "Unknown resource installation error"
+                                    )
+                                }
+                            }
+                        }
+                    }) {
+                        Text("Retry setup")
                     }
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).padding(horizontal = 16.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = 16.dp)
                 ) {
-                    itemsIndexed(verses, key = { _, v -> v.id }) { _, verse ->
-                        val isTagged = taggedIds.contains(verse.id)
+                    itemsIndexed(verses, key = { _, v -> v.id }) { index, verse ->
+                        if (continuousReading && (index == 0 || verses[index - 1].chapter != verse.chapter)) {
+                            Text(
+                                "Chapter ${verse.chapter}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)
+                            )
+                        }
+                        val isTagged = taggedTargetKeySet.contains(verse.passageKey)
                         val isSelected = selectedVerseIds.contains(verse.id)
                         var showVerseMenu by remember { mutableStateOf(false) }
                         val isHighlighted = verse.id == highlightedVerseId
@@ -372,10 +686,39 @@ fun ReaderScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary
                             )
-                            Text(
-                                verse.text,
+                            val verseHighlights = highlightsByTarget[verse.passageKey].orEmpty()
+                            val annotatedVerseText = remember(verse.text, verseHighlights) {
+                                buildAnnotatedString {
+                                    append(verse.text)
+                                    verseHighlights.forEach { highlight ->
+                                        val implicitFullVerseRange =
+                                            highlight.startOffset == null &&
+                                                highlight.endOffset == null &&
+                                                highlight.selectedText == verse.text
+                                        val start = if (implicitFullVerseRange) 0 else highlight.startOffset
+                                        val end = if (implicitFullVerseRange) verse.text.length else highlight.endOffset
+                                        if (
+                                            start != null && end != null &&
+                                            start >= 0 && end > start && end <= verse.text.length &&
+                                            verse.text.substring(start, end) == highlight.selectedText
+                                        ) {
+                                            val highlightColor = runCatching {
+                                                Color(android.graphics.Color.parseColor(highlight.colorHex))
+                                            }.getOrElse { Color(0xFFFFF176) }
+                                            addStyle(SpanStyle(background = highlightColor.copy(alpha = 0.28f)), start, end)
+                                        }
+                                    }
+                                }
+                            }
+                            ClickableText(
+                                text = annotatedVerseText,
                                 style = com.johndev.verset.ui.theme.readerTextStyle(prefs.fontScale),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                onClick = { offset ->
+                                    wordAtOffset(verse.text, offset)?.let { word ->
+                                        wordInspector = verse to word
+                                    }
+                                }
                             )
                             if (isTagged && !selectionMode) {
                                 Icon(
@@ -389,10 +732,13 @@ fun ReaderScreen(
                         if (showVerseMenu) {
                             VerseActionMenu(
                                 verse = verse,
-                                repository = repository,
+                                studyRepository = studyRepository,
                                 prefs = prefs,
                                 onDismiss = { showVerseMenu = false },
                                 onTag = { verseToTag = verse; showVerseMenu = false },
+                                onStudy = { verseToStudy = verse; showVerseMenu = false },
+                                onInspectWords = { wordListVerse = verse; showVerseMenu = false },
+                                onExploreCrossReferences = { crossReferenceVerse = verse; showVerseMenu = false },
                                 onStartSelection = {
                                     selectionMode = true
                                     selectedVerseIds = setOf(verse.id)
@@ -410,10 +756,10 @@ fun ReaderScreen(
                     ) {
                         OutlinedButton(onClick = { goPrevious() }) {
                             Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
-                            Text("Previous")
+                            Text(if (continuousReading) "Previous book" else "Previous")
                         }
                         OutlinedButton(onClick = { goNext() }) {
-                            Text("Next")
+                            Text(if (continuousReading) "Next book" else "Next")
                             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
                         }
                     }
@@ -426,12 +772,60 @@ fun ReaderScreen(
         BookChapterPicker(
             books = books,
             onDismiss = { showPicker = false },
-            onSelect = { b, c -> goToChapter(b, c); showPicker = false }
+            onSelect = {
+                b, c ->
+                goToChapter(b, c)
+                if (continuousReading) scrollToVerse = 1
+                showPicker = false
+            }
         )
     }
 
     verseToTag?.let { verse ->
-        TagVerseDialog(verse = verse, repository = repository, onDismiss = { verseToTag = null })
+        TagVerseDialog(verse = verse, repository = studyRepository, onDismiss = { verseToTag = null })
+    }
+    verseToStudy?.let { verse ->
+        PassageStudyDialog(
+            verse = verse,
+            repository = studyRepository,
+            onDismiss = { verseToStudy = null }
+        )
+    }
+    wordListVerse?.let { verse ->
+        WordListSheet(
+            verse = verse,
+            onDismiss = { wordListVerse = null },
+            onSelectWord = { word ->
+                wordListVerse = null
+                wordInspector = verse to word
+            }
+        )
+    }
+    wordInspector?.let { (verse, word) ->
+        WordInspectorSheet(
+            verse = verse,
+            word = word,
+            repository = repository,
+            studyRepository = studyRepository,
+            onDismiss = { wordInspector = null },
+            onOpenOccurrence = { occurrence ->
+                goToChapter(occurrence.bookIndex, occurrence.chapter)
+                scrollToVerse = occurrence.verse
+                wordInspector = null
+            }
+        )
+    }
+    crossReferenceVerse?.let { verse ->
+        CrossReferenceSheet(
+            verse = verse,
+            repository = repository,
+            onDismiss = { crossReferenceVerse = null },
+            onOpenReference = { reference ->
+                goToChapter(reference.targetBookIndex, reference.targetChapter)
+                scrollToVerse = reference.targetVerse
+                crossReferenceVerse = null
+            }
+        )
     }
 
     if (showMultiThemePicker) {
@@ -458,21 +852,32 @@ fun ReaderScreen(
                 val selected = verses.filter { selectedVerseIds.contains(it.id) }
                 multiExportDraft = null
                 scope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        ImageCardExporter.export(
-                            context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                        )
-                    }
-                    if (uri != null) {
+                    try {
+                        val uri = withContext(Dispatchers.IO) {
+                            ImageCardExporter.exportToCache(
+                                context, edited.items, edited.note, edited.tagLabel,
+                                edited.theme, edited.font, edited.align
+                            )
+                        }
                         val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "image/png"
                             putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newUri(
+                                context.contentResolver, "VerseWeb verse image", uri
+                            )
                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(android.content.Intent.createChooser(shareIntent, "Share verse image"))
+                        autoTagSelected(selected)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.widget.Toast.makeText(
+                            context, "Could not prepare the verse image to share.", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    } finally {
+                        exitSelection()
                     }
-                    autoTagSelected(selected)
-                    exitSelection()
                 }
             }
         )
@@ -489,10 +894,13 @@ fun ReaderScreen(
 @Composable
 private fun VerseActionMenu(
     verse: Verse,
-    repository: BibleRepository,
+    studyRepository: StudyRepository,
     prefs: Prefs,
     onDismiss: () -> Unit,
     onTag: () -> Unit,
+    onStudy: () -> Unit,
+    onInspectWords: () -> Unit,
+    onExploreCrossReferences: () -> Unit,
     onStartSelection: () -> Unit
 ) {
     val context = LocalContext.current
@@ -502,8 +910,8 @@ private fun VerseActionMenu(
 
     suspend fun autoTagIfEnabled() {
         if (!prefs.autoTagOnShare) return
-        val sharedTag = repository.getOrCreateTag("Shared", "#6B4A8B")
-        repository.saveEntry(verse, sharedTag.id, "")
+        val sharedTag = studyRepository.getOrCreateTag("Shared", "#6B4A8B")
+        studyRepository.saveTagAssignment(StudyTargetInput.fromVerse(verse), sharedTag.id)
     }
 
     AlertDialog(
@@ -550,8 +958,19 @@ private fun VerseActionMenu(
                     Text("Select multiple…")
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                TextButton(onClick = { onTag() }, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { onStudy() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save to Library / Study…")
+                }
+                TextButton(onClick = { onInspectWords() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Inspect words in this verse")
+                }
+                TextButton(onClick = { onExploreCrossReferences() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Explore cross-references")
+                }
+                TextButton(onClick = { onTag() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Label, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Tag / classify…")
                 }
@@ -584,20 +1003,30 @@ private fun VerseActionMenu(
                 exportDraft = null
                 onDismiss()
                 scope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        ImageCardExporter.export(
-                            context, edited.items, edited.note, edited.tagLabel, edited.theme, edited.font, edited.align
-                        )
-                    }
-                    if (uri != null) {
+                    try {
+                        val uri = withContext(Dispatchers.IO) {
+                            ImageCardExporter.exportToCache(
+                                context, edited.items, edited.note, edited.tagLabel,
+                                edited.theme, edited.font, edited.align
+                            )
+                        }
                         val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "image/png"
                             putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            clipData = android.content.ClipData.newUri(
+                                context.contentResolver, "VerseWeb verse image", uri
+                            )
                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(android.content.Intent.createChooser(shareIntent, "Share verse image"))
+                        autoTagIfEnabled()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.widget.Toast.makeText(
+                            context, "Could not prepare the verse image to share.", android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
-                    autoTagIfEnabled()
                 }
             }
         )
@@ -629,6 +1058,380 @@ private fun BookChapterPicker(
                 onNavigate = { bIdx, ch, _ -> onSelect(bIdx, ch); onDismiss() },
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+/** Returns the letter/number token under a ClickableText character offset. */
+private fun wordAtOffset(text: String, offset: Int): String? {
+    if (offset < 0 || offset >= text.length) return null
+    return Regex("[\\p{L}\\p{N}]+")
+        .findAll(text)
+        .firstOrNull { offset in it.range }
+        ?.value
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WordListSheet(
+    verse: Verse,
+    onDismiss: () -> Unit,
+    onSelectWord: (String) -> Unit
+) {
+    val words = remember(verse.text) {
+        Regex("[\\p{L}\\p{N}]+")
+            .findAll(verse.text)
+            .map { it.value }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .toList()
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("Words in ${verse.book} ${verse.chapter}:${verse.verse}", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Choose a word to inspect its use in Scripture.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            )
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                items(words, key = { it.lowercase(Locale.ROOT) }) { word ->
+                    TextButton(
+                        onClick = { onSelectWord(word) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(word, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WordInspectorSheet(
+    verse: Verse,
+    word: String,
+    repository: BibleRepository,
+    studyRepository: StudyRepository,
+    onDismiss: () -> Unit,
+    onOpenOccurrence: (Verse) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var results by remember { mutableStateOf<List<Verse>>(emptyList()) }
+    var totalCount by remember { mutableStateOf(0) }
+    var isSearching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var isSavingWord by remember(verse.passageKey, word) { mutableStateOf(false) }
+    var saveWordError by remember(verse.passageKey, word) { mutableStateOf<String?>(null) }
+    val surfaceWordTarget = remember(verse.passageKey, word) {
+        StudyTargetInput.fromSurfaceWord(verse, word)
+    }
+    val isWordSaved by studyRepository.bookmarkExistsFlow(surfaceWordTarget.targetKey)
+        .collectAsState(initial = false)
+
+    fun loadOccurrences(loadMore: Boolean) {
+        if (isSearching) return
+        scope.launch {
+            isSearching = true
+            searchError = null
+            try {
+                val offset = if (loadMore) results.size else 0
+                val page = repository.searchVerses(word, limit = 100, offset = offset)
+                results = if (loadMore) results + page.verses else page.verses
+                totalCount = page.totalCount
+                hasSearched = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                searchError = failure.message ?: "Could not search this word."
+            } finally {
+                isSearching = false
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text(word, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "${verse.book} ${verse.chapter}:${verse.verse}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            Text(
+                verse.text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
+            )
+            Text(
+                "This is the word as printed in the selected Bible text. No verified lexical resource is installed, so VerseWeb cannot yet provide an original-language lemma, Strong's number, or lexical definition.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                enabled = !isSavingWord && !isWordSaved,
+                onClick = {
+                    scope.launch {
+                        isSavingWord = true
+                        saveWordError = null
+                        try {
+                            studyRepository.addBookmark(surfaceWordTarget)
+                        } catch (failure: Exception) {
+                            saveWordError = failure.message ?: "Could not save this word."
+                        } finally {
+                            isSavingWord = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    when {
+                        isWordSaved -> "Saved to Library"
+                        isSavingWord -> "Saving…"
+                        else -> "Save word to Library"
+                    }
+                )
+            }
+            saveWordError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
+            }
+            Button(
+                enabled = !isSearching && !hasSearched,
+                onClick = { loadOccurrences(loadMore = false) },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+            ) {
+                Text(if (isSearching) "Searching…" else "Find occurrences in Scripture")
+            }
+            searchError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (hasSearched) {
+                Text(
+                    "Showing ${results.size} of ${totalCount} matching passages.",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                )
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(results, key = { it.passageKey }) { result ->
+                        TextButton(
+                            onClick = { onOpenOccurrence(result) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text("${result.book} ${result.chapter}:${result.verse}")
+                                Text(
+                                    result.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+                if (results.size < totalCount) {
+                    TextButton(
+                        onClick = { loadOccurrences(loadMore = true) },
+                        enabled = !isSearching,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isSearching) "Loading…" else "Load 100 more")
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CrossReferenceSheet(
+    verse: Verse,
+    repository: BibleRepository,
+    onDismiss: () -> Unit,
+    onOpenReference: (CrossReferenceView) -> Unit
+) {
+    val references by repository.crossReferencesForPassage(verse.passageKey)
+        .collectAsState(initial = emptyList())
+    val groups = remember(references) {
+        references.groupBy { it.sourceNodeKey }.toList()
+    }
+    val packStatus by CrossReferenceLoadState.status.collectAsState()
+    val uriHandler = LocalUriHandler.current
+    val sourceRecord = references.firstOrNull()
+    var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
+        mutableStateOf(false)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text("Cross-references", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "${verse.book} ${verse.chapter}:${verse.verse}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+            )
+            Text(
+                "These are source-authored, TSK-derived associations. They are not AI-generated interpretations.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            if (references.isEmpty()) {
+                val message = when (packStatus.phase) {
+                    CrossReferencePackPhase.INSTALLED ->
+                        "The installed dataset has no source records for this passage."
+                    CrossReferencePackPhase.DOWNLOADING,
+                    CrossReferencePackPhase.VERIFYING,
+                    CrossReferencePackPhase.INSTALLING ->
+                        "The cross-reference resource is being installed. You can keep reading while it finishes."
+                    else ->
+                        "The optional KJV cross-reference pack is not installed. Install it from Explore to browse these relationships offline."
+                }
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 24.dp)
+                )
+            } else {
+                LazyColumn(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                ) {
+                    items(groups, key = { it.first }) { (_, group) ->
+                        val groupRecord = group.first()
+                        val groupLine = groupRecord.sourceKey
+                            .substringAfter("tsv-line:", "")
+                            .toIntOrNull()
+                        val groupSourceUrl = if (groupLine != null) {
+                            "${groupRecord.sourceRecordLocator}#L$groupLine"
+                        } else {
+                            groupRecord.sourceRecordLocator
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                groupRecord.anchorPhrase,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                "Source phrase label",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { uriHandler.openUri(groupSourceUrl) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (groupLine != null) "Source record · line $groupLine"
+                                    else "Open source record"
+                                )
+                            }
+                            group.forEach { reference ->
+                                TextButton(
+                                    onClick = { onOpenReference(reference) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        reference.targetReference,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+
+            Text(
+                "Phrase labels are not guaranteed to be exact text spans in this KJV edition. Reference ranges retain their full label and open at the first verse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            sourceRecord?.let { record ->
+                Text(
+                    "${record.sourceName} · ${record.licenseId ?: "Licence not stated"} · release ${record.sourceRevision?.take(8) ?: "unknown"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                record.sourceUrl?.let { sourceUrl ->
+                    TextButton(
+                        onClick = { uriHandler.openUri(sourceUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open source repository")
+                    }
+                }
+                record.licenseUrl?.let { licenseUrl ->
+                    TextButton(
+                        onClick = { uriHandler.openUri(licenseUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("View CC BY 4.0 licence")
+                    }
+                }
+                TextButton(
+                    onClick = { showProvenanceDetails = !showProvenanceDetails },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (showProvenanceDetails) "Hide provenance details" else "Show provenance details")
+                }
+                if (showProvenanceDetails) {
+                    val relationshipLabel = record.relationshipType
+                        .replace('_', ' ')
+                        .replaceFirstChar { it.uppercase() }
+                    val directionLabel = record.directionality.replaceFirstChar { it.uppercase() }
+                    Text(
+                        "Relationship: $directionLabel $relationshipLabel",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Provenance class: ${record.provenanceClass.replace('_', ' ')}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    record.attribution?.let { attribution ->
+                        Text(
+                            "Attribution: $attribution",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    record.derivationMethod?.let { method ->
+                        Text(
+                            "Derivation: $method",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    record.limitations?.let { limitations ->
+                        Text(
+                            "Limitations:\n$limitations",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
