@@ -1339,27 +1339,30 @@ private fun CrossReferenceSheet(
                     )
                 }
                 if (showGraph) {
-                    val graphTargets = remember(references) {
-                        references.distinctBy { it.targetReference }
-                    }
                     CrossReferenceGraphPreview(
                         centerLabel = "${verse.book} ${verse.chapter}:${verse.verse}",
-                        targetCount = graphTargets.size.coerceAtMost(8)
+                        groups = groups
                     )
                     Text(
-                        "One-hop, source-backed links from this passage. The diagram shows up to eight destinations; every available destination remains listed below.",
+                        "Each phrase node is anchored to this passage; arrows show the dataset's directed links to cited passages. The diagram is deliberately bounded, while the full source-grouped list remains available below.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                        items(graphTargets, key = { it.relationshipId }) { reference ->
-                            TextButton(
-                                onClick = { onOpenReference(reference) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(reference.targetReference, modifier = Modifier.fillMaxWidth())
+                        items(groups, key = { it.first }) { (_, group) ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(group.first().anchorPhrase, style = MaterialTheme.typography.titleSmall)
+                                group.forEach { reference ->
+                                    TextButton(
+                                        onClick = { onOpenReference(reference) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(reference.targetReference, modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
                             }
+                            HorizontalDivider()
                         }
                     }
                 } else {
@@ -1497,37 +1500,84 @@ private fun CrossReferenceSheet(
 
 
 /**
- * Bounded one-hop graph preview. It intentionally renders at most eight
- * destination nodes so it stays predictable on memory-constrained phones.
- * The numbered passage list remains the accessible interaction surface.
+ * Bounded, source-faithful passage graph. The selected passage anchors phrase
+ * nodes; directed dataset edges run from each phrase node to cited passages.
+ * The full source-grouped list remains the accessible interaction surface.
  */
 @Composable
 private fun CrossReferenceGraphPreview(
     centerLabel: String,
-    targetCount: Int
+    groups: List<Pair<String, List<CrossReferenceView>>>
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val node = MaterialTheme.colorScheme.secondaryContainer
+    val phraseNode = MaterialTheme.colorScheme.secondaryContainer
+    val targetNode = MaterialTheme.colorScheme.tertiaryContainer
     val edge = MaterialTheme.colorScheme.outlineVariant
     val centerForeground = MaterialTheme.colorScheme.onPrimary
+    val visibleGroups = groups.take(4)
+    val visibleTargetCount = visibleGroups.sumOf { (_, group) ->
+        group.distinctBy { it.targetReference }.size.coerceAtMost(2)
+    }
     Column(Modifier.fillMaxWidth()) {
-        Canvas(Modifier.fillMaxWidth().height(216.dp)) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = minOf(size.width * 0.36f, size.height * 0.38f)
-            val count = targetCount.coerceIn(0, 8)
-            val points = (0 until count).map { index ->
-                val angle = -PI / 2.0 + (2.0 * PI * index / count.coerceAtLeast(1))
-                Offset(
-                    x = center.x + cos(angle).toFloat() * radius,
-                    y = center.y + sin(angle).toFloat() * radius
-                )
+        Canvas(Modifier.fillMaxWidth().height(224.dp)) {
+            val center = Offset(size.width / 2f, 24.dp.toPx())
+            val margin = 38.dp.toPx()
+            val groupY = size.height * 0.46f
+            val targetY = size.height * 0.86f
+            val arrowLength = 7.dp.toPx()
+            val arrowHalfWidth = 4.dp.toPx()
+
+            visibleGroups.forEachIndexed { index, (_, group) ->
+                val groupX = if (visibleGroups.size == 1) {
+                    size.width / 2f
+                } else {
+                    margin + index * (size.width - margin * 2f) / (visibleGroups.size - 1)
+                }
+                val phrasePoint = Offset(groupX, groupY)
+
+                // This connector denotes the phrase's passage anchor. It is
+                // intentionally distinct from the directed resource edge.
+                drawLine(edge, center, phrasePoint, strokeWidth = 1.5.dp.toPx())
+                drawCircle(phraseNode, radius = 13.dp.toPx(), center = phrasePoint)
+
+                val targets = group.distinctBy { it.targetReference }.take(2)
+                targets.forEachIndexed { targetIndex, reference ->
+                    val spread = (targetIndex - (targets.size - 1) / 2f) * 28.dp.toPx()
+                    val targetPoint = Offset(
+                        x = (groupX + spread).coerceIn(18.dp.toPx(), size.width - 18.dp.toPx()),
+                        y = targetY
+                    )
+                    drawLine(edge, phrasePoint, targetPoint, strokeWidth = 1.5.dp.toPx())
+                    if (reference.directionality == "directed") {
+                        val dx = targetPoint.x - phrasePoint.x
+                        val dy = targetPoint.y - phrasePoint.y
+                        val length = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                        val ux = dx / length
+                        val uy = dy / length
+                        val base = Offset(
+                            targetPoint.x - ux * arrowLength,
+                            targetPoint.y - uy * arrowLength
+                        )
+                        val perpendicularX = -uy * arrowHalfWidth
+                        val perpendicularY = ux * arrowHalfWidth
+                        drawLine(
+                            edge,
+                            base,
+                            Offset(base.x + perpendicularX, base.y + perpendicularY),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                        drawLine(
+                            edge,
+                            base,
+                            Offset(base.x - perpendicularX, base.y - perpendicularY),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                    }
+                    drawCircle(targetNode, radius = 9.dp.toPx(), center = targetPoint)
+                }
             }
-            points.forEach { point ->
-                drawLine(edge, center, point, strokeWidth = 2.dp.toPx())
-                drawCircle(node, radius = 13.dp.toPx(), center = point)
-            }
-            drawCircle(primary, radius = 22.dp.toPx(), center = center)
-            drawCircle(centerForeground, radius = 5.dp.toPx(), center = center)
+            drawCircle(primary, radius = 19.dp.toPx(), center = center)
+            drawCircle(centerForeground, radius = 4.dp.toPx(), center = center)
         }
         Text(
             centerLabel,
@@ -1536,7 +1586,7 @@ private fun CrossReferenceGraphPreview(
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Text(
-            "$targetCount linked passages shown in the diagram",
+            "${visibleGroups.size} phrase groups · $visibleTargetCount directed destinations shown",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp)
