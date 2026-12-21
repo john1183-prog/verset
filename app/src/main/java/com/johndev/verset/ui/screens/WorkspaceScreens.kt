@@ -105,9 +105,9 @@ private fun localCalendarDayKey(): Long =
 @Composable
 fun ExploreScreen(
     repository: BibleRepository,
+    books: List<BookMeta>,
     onOpenPassage: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
-    val books by repository.booksFlow().collectAsState(initial = emptyList())
     val tags by repository.tagsFlow().collectAsState(initial = emptyList())
     val history by repository.historyFlow().collectAsState(initial = emptyList())
     var shuffleSeed by rememberSaveable { mutableStateOf(0) }

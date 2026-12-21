@@ -191,7 +191,7 @@ fun VersetNavGraph(
             modifier = Modifier.padding(padding)
         ) {
             composable("explore") {
-                ExploreScreen(repository) { bookIndex, chapter, verse ->
+                ExploreScreen(repository = repository, books = books) { bookIndex, chapter, verse ->
                     openReader(bookIndex, chapter, verse)
                 }
             }
