@@ -231,7 +231,7 @@ fun ExploreScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "Optional 4.9 MB download. The installed database occupied about 258 MiB in CI measurements; actual storage use varies by device. Includes 63,676 source phrase records and 305,891 directed links, available offline after installation.",
+                        "The KJV text is already bundled. This optional add-on supplies 63,676 source phrase records and 305,891 directed links. One-time download: about 4.9 MB; installed storage: about 258 MiB in CI measurements (varies by device). Once installed, it stays on this device and works offline. It is not required for Bible reading.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
