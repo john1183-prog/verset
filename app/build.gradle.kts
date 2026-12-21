@@ -16,8 +16,8 @@ android {
     signingConfigs {
         // Debug builds use the Android SDK's local debug key; never commit signing keys.
         // Release signing is intentionally NOT hardcoded. It's read from Gradle
-        // properties that only exist when explicitly passed in (via -P flags), which
-        // release.yml does using GitHub Secrets (RELEASE_STORE_FILE points at a keystore
+        // properties supplied through Gradle's ORG_GRADLE_PROJECT_ environment mapping, which
+        // release.yml populates from GitHub Secrets (RELEASE_STORE_FILE points at a keystore
         // decoded from RELEASE_KEYSTORE_BASE64 at CI time). If these properties are
         // absent — e.g. a plain local `gradle assembleRelease` — this config is simply
         // not created, and the release build type below falls back to unsigned rather
