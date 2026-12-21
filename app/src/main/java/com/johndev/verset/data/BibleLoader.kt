@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.Log
+import com.johndev.verset.BuildConfig
 import androidx.room.withTransaction
 import org.json.JSONArray
 import java.io.InputStreamReader
@@ -14,6 +15,7 @@ import java.util.Locale
 /** Streams the bundled KJV into a verified, immutable resource release. */
 object BibleLoader {
     private const val TAG = "VersetBibleLoader"
+    private const val INTEGRITY_PREFS = "verseweb_resource_integrity"
     private const val RESOURCE_ID = BibleResourceIds.KJV_RESOURCE
     private const val EDITION_ID = BibleResourceIds.KJV_EDITION
     private const val SCHEME_ID = BibleResourceIds.KJV_REFERENCE_SCHEME
@@ -40,15 +42,17 @@ object BibleLoader {
     suspend fun loadIfNeeded(context: Context, db: AppDatabase) {
         BibleLoadState.setLoading(true)
         try {
-            val expectedVerseHash = sha256Asset(context, "kjv_verses.json")
-            val expectedBooksHash = sha256Asset(context, "kjv_books.json")
+            // Asset bytes are verified on first install and whenever the app version changes.
+            // Re-hashing the 6.2 MB corpus on every process start adds avoidable startup I/O.
+            val expectedVerseHash = cachedAssetSha256(context, "kjv_verses.json")
+            val expectedBooksHash = cachedAssetSha256(context, "kjv_books.json")
             val releaseHash = sha256Text(
                 "kjv_verses.json:$expectedVerseHash\nkjv_books.json:$expectedBooksHash"
             )
             val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
 
             val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
-            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId, releaseHash)) return
+            if (activeRelease?.releaseId == releaseId && isReleaseMetadataReady(db, releaseId, releaseHash)) return
             if (activeRelease?.releaseId == releaseId) {
                 // A matching hash does not excuse damaged local rows. Remove the
                 // incomplete release so the transaction below can rebuild it.
@@ -58,7 +62,7 @@ object BibleLoader {
             // Reuse an already verified release only after checking its complete corpus.
             val existingRelease = db.resourceDao().releaseById(releaseId)
             if (existingRelease != null) {
-                if (existingRelease.isVerified && isReleaseContentComplete(db, releaseId, releaseHash)) {
+                if (existingRelease.isVerified && isReleaseMetadataReady(db, releaseId, releaseHash)) {
                     db.withTransaction {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
@@ -321,29 +325,50 @@ object BibleLoader {
         }
     }
 
-    private suspend fun isReleaseContentComplete(
+    /**
+     * Fast startup attestation for a release that was fully verified before activation.
+     *
+     * Full row-by-row content hashing remains mandatory during installation. Repeating
+     * that 31,102-row digest on every cold start made the reader wait despite an already
+     * installed Bible. Here we validate the persisted release identity, verification
+     * marker, digest shape, and indexed corpus counts. A missing or inconsistent marker
+     * takes the repair path and rebuilds from the pinned bundled asset.
+     */
+    private suspend fun isReleaseMetadataReady(
         db: AppDatabase,
         releaseId: String,
         expectedPayloadSha256: String
     ): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
-        val expectedContentHash = release.contentSha256 ?: return false
-        val actualContentHash = contentSha256ForRelease(db, releaseId) ?: return false
+        val contentHash = release.contentSha256 ?: return false
         return release.isVerified &&
             release.resourceId == RESOURCE_ID &&
-            release.releaseId == "verset.kjv.bundle.${expectedPayloadSha256.take(24)}" &&
+            release.releaseId == "verset.kjv.bundle." + expectedPayloadSha256.take(24) &&
             release.version == "bundle-sha256-$expectedPayloadSha256" &&
             release.sourceRevision == SOURCE_REVISION &&
             release.payloadSha256 == expectedPayloadSha256 &&
             expectedPayloadSha256.matches(Regex("^[0-9a-f]{64}$")) &&
-            expectedContentHash.matches(Regex("^[0-9a-f]{64}$")) &&
-            actualContentHash == expectedContentHash &&
+            contentHash.matches(Regex("^[0-9a-f]{64}$")) &&
             db.resourceDao().textUnitCount(releaseId) == EXPECTED_KJV_VERSES &&
-            db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
-            db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
-            db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
+            db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS
     }
 
+    /**
+     * Cache the immutable bundled-asset digest per app version. The CI source-fidelity
+     * gate verifies the asset bytes against the pinned upstream revision; versionCode
+     * invalidates this cache whenever a new app release may contain different assets.
+     */
+    private fun cachedAssetSha256(context: Context, name: String): String {
+        val preferences = context.getSharedPreferences(INTEGRITY_PREFS, Context.MODE_PRIVATE)
+        val key = "asset_sha256_" + BuildConfig.VERSION_CODE + "_" + name
+        preferences.getString(key, null)
+            ?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
+            ?.let { return it }
+
+        val digest = sha256Asset(context, name)
+        preferences.edit().putString(key, digest).apply()
+        return digest
+    }
     /**
      * Hashes the actual persisted corpus in sequence order without materializing
      * all 31,102 verses in memory. A release is invalid if its rows are missing,
