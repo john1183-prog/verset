@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -638,14 +639,17 @@ fun ReaderScreen(
                         val isSelected = selectedVerseIds.contains(verse.id)
                         var showVerseMenu by remember { mutableStateOf(false) }
                         val isHighlighted = verse.id == highlightedVerseId
+                        // A navigation target is a brief location cue, not a saved
+                        // highlight. Keep the reading surface calm and reserve filled
+                        // backgrounds for explicit multi-verse selection.
                         val bgColor by animateColorAsState(
-                            targetValue = when {
-                                isSelected -> MaterialTheme.colorScheme.secondaryContainer
-                                isHighlighted -> MaterialTheme.colorScheme.primaryContainer
-                                else -> Color.Transparent
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
                             },
-                            animationSpec = tween(durationMillis = 300),
-                            label = "verseHighlight"
+                            animationSpec = tween(durationMillis = 180),
+                            label = "verseSelection"
                         )
                         Row(
                             Modifier
@@ -662,14 +666,19 @@ fun ReaderScreen(
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Left-border accent for tagged verses — more scannable than the
-                            // small bookmark icon alone, especially when reading quickly.
-                            if (isTagged && !selectionMode) {
+                            // A slim leading marker communicates persistent tags or a
+                            // temporary navigation target without painting the whole verse.
+                            if ((isTagged || isHighlighted) && !selectionMode) {
+                                val markerColor = if (isHighlighted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                }
                                 Box(
                                     Modifier
-                                        .width(3.dp)
+                                        .width(2.dp)
                                         .fillMaxHeight()
-                                        .background(MaterialTheme.colorScheme.secondary)
+                                        .background(markerColor)
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -683,8 +692,14 @@ fun ReaderScreen(
                             Text(
                                 "${verse.verse}",
                                 modifier = Modifier.width(28.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (isHighlighted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                }
                             )
                             val verseHighlights = highlightsByTarget[verse.passageKey].orEmpty()
                             val annotatedVerseText = remember(verse.text, verseHighlights) {
