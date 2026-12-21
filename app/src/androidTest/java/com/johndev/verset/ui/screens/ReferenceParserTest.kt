@@ -14,6 +14,7 @@ class ReferenceParserTest {
         BookMeta(18, "Psalms", "OT", 150),
         BookMeta(22, "Song of Solomon", "OT", 8),
         BookMeta(42, "John", "NT", 21),
+        BookMeta(49, "Philippians", "NT", 4),
         BookMeta(61, "1 John", "NT", 5),
         BookMeta(65, "Revelation", "NT", 22)
     )
