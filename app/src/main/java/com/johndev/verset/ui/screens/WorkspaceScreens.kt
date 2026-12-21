@@ -219,7 +219,7 @@ fun ExploreScreen(
                 "Browse the canon. Open a verse in Read and choose Explore cross-references to follow source-backed links.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
             )
         }
 
@@ -898,9 +898,16 @@ fun LibraryScreen(
     val selectedCollectionItems by selectedCollectionItemsFlow.collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(
+            selectedTabIndex = selectedTab,
+            edgePadding = 12.dp
+        ) {
             listOf("Bookmarks", "Highlights", "Collections", "Tags").forEachIndexed { index, label ->
-                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
+                Tab(
+                    selected = selectedTab == index,
+                    onClick = { selectedTab = index },
+                    text = { Text(label, maxLines = 1, softWrap = false) }
+                )
             }
         }
         when (selectedTab) {
