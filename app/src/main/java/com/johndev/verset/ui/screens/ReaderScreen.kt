@@ -1539,7 +1539,7 @@ private fun CrossReferenceGraphPreview(
             val arrowLength = 7.dp.toPx()
             val arrowHalfWidth = 4.dp.toPx()
 
-            visibleGroups.forEachIndexed { index, (_, group) ->
+            visibleGroups.forEachIndexed { index, (_, targets) ->
                 val groupX = if (visibleGroups.size == 1) {
                     size.width / 2f
                 } else {
