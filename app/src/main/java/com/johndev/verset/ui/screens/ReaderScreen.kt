@@ -41,9 +41,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.PI
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -1521,7 +1518,7 @@ private fun CrossReferenceGraphPreview(
     // creates avoidable garbage on low-memory devices.
     val visibleGroups = remember(groups) {
         groups.take(4).map { (sourceKey, group) ->
-            sourceKey to group.distinctBy { it.targetReference }.take(2)
+            sourceKey to group.asSequence().distinctBy { it.targetReference }.take(2).toList()
         }
     }
     val visibleTargetCount = visibleGroups.sumOf { (_, targets) -> targets.size }
