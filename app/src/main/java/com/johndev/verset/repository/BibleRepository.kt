@@ -27,9 +27,19 @@ class BibleRepository(private val db: AppDatabase) {
     fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>> =
         db.resourceGraphDao().crossReferencesForPassage(passageKey)
 
-    /** Returns a bounded page of source-authored cross-reference edges for Explore. */
-    suspend fun exploreCrossReferencePage(limit: Int = 51, offset: Int = 0): List<ExploreCrossReferenceView> =
-        db.resourceGraphDao().exploreCrossReferencePage(limit.coerceIn(1, 101), offset.coerceAtLeast(0))
+    /** Returns a bounded keyset page of source-authored cross-reference edges for Explore. */
+    suspend fun exploreCrossReferencePage(
+        limit: Int = 51,
+        after: ExploreCrossReferenceCursor? = null
+    ): List<ExploreCrossReferenceView> = db.resourceGraphDao().exploreCrossReferencePage(
+        limit = limit.coerceIn(1, 101),
+        afterBookOrder = after?.sourceBookIndex,
+        afterChapter = after?.sourceChapter,
+        afterVerse = after?.sourceVerse,
+        afterSourceKey = after?.sourceRecordKey,
+        afterTargetKey = after?.targetSortKey,
+        afterRelationshipId = after?.relationshipId
+    )
 
     /** Streams one verified book in canonical chapter/verse order for continuous reading. */
     fun bookFlow(bookIndex: Int): Flow<List<Verse>> =
