@@ -3,6 +3,7 @@ package com.johndev.verset.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -30,6 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.platform.LocalContext
@@ -571,7 +575,10 @@ fun ReaderScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            if (isLoadingBible) {
+            // An installed corpus can be read while its startup integrity check
+            // runs in the background. Only block the reader when no local verses
+            // are available yet (first install or recovery from damaged data).
+            if (isLoadingBible && verses.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
@@ -641,7 +648,10 @@ fun ReaderScreen(
                         val bgColor by animateColorAsState(
                             targetValue = when {
                                 isSelected -> MaterialTheme.colorScheme.secondaryContainer
-                                isHighlighted -> MaterialTheme.colorScheme.primaryContainer
+                                // A restored reading position is a temporary locator,
+                                // not a user highlight. Keep it subtle so it doesn't
+                                // compete with the Scripture text.
+                                isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
                                 else -> Color.Transparent
                             },
                             animationSpec = tween(durationMillis = 300),
@@ -664,12 +674,15 @@ fun ReaderScreen(
                         ) {
                             // Left-border accent for tagged verses — more scannable than the
                             // small bookmark icon alone, especially when reading quickly.
-                            if (isTagged && !selectionMode) {
+                            if ((isTagged || isHighlighted) && !selectionMode) {
                                 Box(
                                     Modifier
                                         .width(3.dp)
                                         .fillMaxHeight()
-                                        .background(MaterialTheme.colorScheme.secondary)
+                                        .background(
+                                            if (isHighlighted) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.secondary
+                                        )
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -1267,6 +1280,10 @@ private fun CrossReferenceSheet(
     var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
         mutableStateOf(false)
     }
+    // The list remains the default, predictable reading experience. Graph is an
+    // optional one-hop view for this exact passage, not a force-layout of the
+    // entire 305k-edge dataset.
+    var showGraph by rememberSaveable(verse.passageKey) { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1305,57 +1322,101 @@ private fun CrossReferenceSheet(
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
             } else {
-                LazyColumn(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp)
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(groups, key = { it.first }) { (_, group) ->
-                        val groupRecord = group.first()
-                        val groupLine = groupRecord.sourceKey
-                            .substringAfter("tsv-line:", "")
-                            .toIntOrNull()
-                        val groupSourceUrl = if (groupLine != null) {
-                            "${groupRecord.sourceRecordLocator}#L$groupLine"
-                        } else {
-                            groupRecord.sourceRecordLocator
+                    FilterChip(
+                        selected = !showGraph,
+                        onClick = { showGraph = false },
+                        label = { Text("List") }
+                    )
+                    FilterChip(
+                        selected = showGraph,
+                        onClick = { showGraph = true },
+                        label = { Text("Graph") }
+                    )
+                }
+                if (showGraph) {
+                    CrossReferenceGraphPreview(
+                        centerLabel = "${verse.book} ${verse.chapter}:${verse.verse}",
+                        groups = groups
+                    )
+                    Text(
+                        "Each phrase node is anchored to this passage; arrows show the dataset's directed links to cited passages. The diagram is deliberately bounded, while the full source-grouped list remains available below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        items(groups, key = { it.first }) { (_, group) ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(group.first().anchorPhrase, style = MaterialTheme.typography.titleSmall)
+                                group.forEach { reference ->
+                                    TextButton(
+                                        onClick = { onOpenReference(reference) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(reference.targetReference, modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
                         }
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                        ) {
-                            Text(
-                                groupRecord.anchorPhrase,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                "Source phrase label",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(
-                                onClick = { uriHandler.openUri(groupSourceUrl) },
-                                modifier = Modifier.fillMaxWidth()
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                    ) {
+                        items(groups, key = { it.first }) { (_, group) ->
+                            val groupRecord = group.first()
+                            val groupLine = groupRecord.sourceKey
+                                .substringAfter("tsv-line:", "")
+                                .toIntOrNull()
+                            val groupSourceUrl = if (groupLine != null) {
+                                "${groupRecord.sourceRecordLocator}#L$groupLine"
+                            } else {
+                                groupRecord.sourceRecordLocator
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
                             ) {
                                 Text(
-                                    if (groupLine != null) "Source record · line $groupLine"
-                                    else "Open source record"
+                                    groupRecord.anchorPhrase,
+                                    style = MaterialTheme.typography.titleMedium
                                 )
-                            }
-                            group.forEach { reference ->
+                                Text(
+                                    "Source phrase label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 TextButton(
-                                    onClick = { onOpenReference(reference) },
+                                    onClick = { uriHandler.openUri(groupSourceUrl) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        reference.targetReference,
-                                        modifier = Modifier.fillMaxWidth()
+                                        if (groupLine != null) "Source record · line $groupLine"
+                                        else "Open source record"
                                     )
                                 }
+                                group.forEach { reference ->
+                                    TextButton(
+                                        onClick = { onOpenReference(reference) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            reference.targetReference,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
                             }
+                            HorizontalDivider()
                         }
-                        HorizontalDivider()
                     }
                 }
             }
@@ -1433,5 +1494,113 @@ private fun CrossReferenceSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+}
+
+
+/**
+ * Bounded, source-faithful passage graph. The selected passage anchors phrase
+ * nodes; directed dataset edges run from each phrase node to cited passages.
+ * The full source-grouped list remains the accessible interaction surface.
+ */
+@Composable
+private fun CrossReferenceGraphPreview(
+    centerLabel: String,
+    groups: List<Pair<String, List<CrossReferenceView>>>
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val phraseNode = MaterialTheme.colorScheme.secondaryContainer
+    val targetNode = MaterialTheme.colorScheme.tertiaryContainer
+    val edge = MaterialTheme.colorScheme.outlineVariant
+    val centerForeground = MaterialTheme.colorScheme.onPrimary
+    // Prepare the bounded draw model when source data changes, not inside
+    // Canvas draw callbacks. Repeated distinctBy/toList work during redraws
+    // creates avoidable garbage on low-memory devices.
+    val visibleGroups = remember(groups) {
+        groups.take(4).map { (sourceKey, group) ->
+            sourceKey to group.asSequence().distinctBy { it.targetReference }.take(2).toList()
+        }
+    }
+    val visibleTargetCount = visibleGroups.sumOf { (_, targets) -> targets.size }
+    Column(Modifier.fillMaxWidth()) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(224.dp)
+                .semantics {
+                    contentDescription =
+                        "Passage graph for $centerLabel with ${visibleGroups.size} phrase groups and $visibleTargetCount directed destinations."
+                }
+        ) {
+            val center = Offset(size.width / 2f, 24.dp.toPx())
+            val margin = 38.dp.toPx()
+            val groupY = size.height * 0.46f
+            val targetY = size.height * 0.86f
+            val arrowLength = 7.dp.toPx()
+            val arrowHalfWidth = 4.dp.toPx()
+
+            visibleGroups.forEachIndexed { index, (_, targets) ->
+                val groupX = if (visibleGroups.size == 1) {
+                    size.width / 2f
+                } else {
+                    margin + index * (size.width - margin * 2f) / (visibleGroups.size - 1)
+                }
+                val phrasePoint = Offset(groupX, groupY)
+
+                // This connector denotes the phrase's passage anchor. It is
+                // intentionally distinct from the directed resource edge.
+                drawLine(edge, center, phrasePoint, strokeWidth = 1.5.dp.toPx())
+                drawCircle(phraseNode, radius = 13.dp.toPx(), center = phrasePoint)
+
+                targets.forEachIndexed { targetIndex, reference ->
+                    val spread = (targetIndex - (targets.size - 1) / 2f) * 28.dp.toPx()
+                    val targetPoint = Offset(
+                        x = (groupX + spread).coerceIn(18.dp.toPx(), size.width - 18.dp.toPx()),
+                        y = targetY
+                    )
+                    drawLine(edge, phrasePoint, targetPoint, strokeWidth = 1.5.dp.toPx())
+                    if (reference.directionality == "directed") {
+                        val dx = targetPoint.x - phrasePoint.x
+                        val dy = targetPoint.y - phrasePoint.y
+                        val length = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                        val ux = dx / length
+                        val uy = dy / length
+                        val base = Offset(
+                            targetPoint.x - ux * arrowLength,
+                            targetPoint.y - uy * arrowLength
+                        )
+                        val perpendicularX = -uy * arrowHalfWidth
+                        val perpendicularY = ux * arrowHalfWidth
+                        drawLine(
+                            edge,
+                            base,
+                            Offset(base.x + perpendicularX, base.y + perpendicularY),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                        drawLine(
+                            edge,
+                            base,
+                            Offset(base.x - perpendicularX, base.y - perpendicularY),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                    }
+                    drawCircle(targetNode, radius = 9.dp.toPx(), center = targetPoint)
+                }
+            }
+            drawCircle(primary, radius = 19.dp.toPx(), center = center)
+            drawCircle(centerForeground, radius = 4.dp.toPx(), center = center)
+        }
+        Text(
+            centerLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = primary,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+        Text(
+            "${visibleGroups.size} phrase groups · $visibleTargetCount directed destinations shown",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp)
+        )
     }
 }

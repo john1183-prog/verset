@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -113,6 +114,7 @@ fun ExploreScreen(
     var shuffleSeed by rememberSaveable { mutableStateOf(0) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmRemoveCrossReference by remember { mutableStateOf(false) }
+    var showResourceDetails by rememberSaveable { mutableStateOf(false) }
     var clearHistoryError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -219,7 +221,7 @@ fun ExploreScreen(
                 "Browse the canon. Open a verse in Read and choose Explore cross-references to follow source-backed links.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
+                modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)
             )
         }
 
@@ -231,11 +233,27 @@ fun ExploreScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "Optional 4.9 MB download. The installed database occupied about 258 MiB in CI measurements; actual storage use varies by device. Includes 63,676 source phrase records and 305,891 directed links, available offline after installation.",
+                        "Optional cross-reference add-on · 4.9 MB download · about 258 MiB installed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                        modifier = Modifier.padding(top = 6.dp)
                     )
+                    TextButton(
+                        onClick = { showResourceDetails = !showResourceDetails },
+                        modifier = Modifier.padding(start = 0.dp)
+                    ) {
+                        Text(if (showResourceDetails) "Hide resource details" else "What does this add?")
+                    }
+                    if (showResourceDetails) {
+                        Text(
+                            "The KJV text is already bundled. This one-time add-on supplies 63,676 source phrase records and 305,891 directed links. After installation it stays on this device and works offline. It is not required for Bible reading. The installed-size figure comes from CI measurements and varies by device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                    }
                     if (bibleLoading) {
                         Text(
                             "Preparing the bundled KJV. Installation becomes available when Scripture loading finishes.",
@@ -898,9 +916,12 @@ fun LibraryScreen(
     val selectedCollectionItems by selectedCollectionItemsFlow.collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selectedTab) {
+        // The four full labels do not fit in equal-width tabs on narrow phones.
+        // A scrollable row preserves their wording and touch targets instead of
+        // wrapping words into awkward two-line fragments.
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             listOf("Bookmarks", "Highlights", "Collections", "Tags").forEachIndexed { index, label ->
-                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
+                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label, maxLines = 1) })
             }
         }
         when (selectedTab) {
