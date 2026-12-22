@@ -967,7 +967,6 @@ class StudyRepositoryTest {
             database.close()
         }
     }
-}
 
     @Test
     fun readerDecorationFlowsAreScopedToBookChapterAndPassageTargets() = runBlocking {
@@ -1091,3 +1090,4 @@ class StudyRepositoryTest {
             database.close()
         }
     }
+}
