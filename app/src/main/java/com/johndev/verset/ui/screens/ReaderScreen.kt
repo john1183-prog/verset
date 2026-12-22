@@ -1516,10 +1516,15 @@ private fun CrossReferenceGraphPreview(
     val targetNode = MaterialTheme.colorScheme.tertiaryContainer
     val edge = MaterialTheme.colorScheme.outlineVariant
     val centerForeground = MaterialTheme.colorScheme.onPrimary
-    val visibleGroups = groups.take(4)
-    val visibleTargetCount = visibleGroups.sumOf { (_, group) ->
-        group.distinctBy { it.targetReference }.size.coerceAtMost(2)
+    // Prepare the bounded draw model when source data changes, not inside
+    // Canvas draw callbacks. Repeated distinctBy/toList work during redraws
+    // creates avoidable garbage on low-memory devices.
+    val visibleGroups = remember(groups) {
+        groups.take(4).map { (sourceKey, group) ->
+            sourceKey to group.distinctBy { it.targetReference }.take(2)
+        }
     }
+    val visibleTargetCount = visibleGroups.sumOf { (_, targets) -> targets.size }
     Column(Modifier.fillMaxWidth()) {
         Canvas(
             Modifier
@@ -1550,7 +1555,6 @@ private fun CrossReferenceGraphPreview(
                 drawLine(edge, center, phrasePoint, strokeWidth = 1.5.dp.toPx())
                 drawCircle(phraseNode, radius = 13.dp.toPx(), center = phrasePoint)
 
-                val targets = group.distinctBy { it.targetReference }.take(2)
                 targets.forEachIndexed { targetIndex, reference ->
                     val spread = (targetIndex - (targets.size - 1) / 2f) * 28.dp.toPx()
                     val targetPoint = Offset(
