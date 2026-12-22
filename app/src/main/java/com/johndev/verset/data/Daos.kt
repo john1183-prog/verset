@@ -981,6 +981,15 @@ data class PassageAnchorLookup(
     val startVerseLabel: String
 )
 
+data class ExploreCrossReferenceCursor(
+    val sourceBookIndex: Int,
+    val sourceChapter: Int,
+    val sourceVerse: Int,
+    val sourceRecordKey: String,
+    val targetSortKey: String,
+    val relationshipId: String
+)
+
 data class ExploreCrossReferenceView(
     val relationshipId: String,
     val sourceBookIndex: Int,
@@ -1001,7 +1010,8 @@ data class ExploreCrossReferenceView(
     val provenanceClass: String,
     val derivationMethod: String?,
     val limitations: String?,
-    val sourceRecordLocator: String
+    val sourceRecordLocator: String,
+    val targetSortKey: String
 )
 
 data class CrossReferenceView(
@@ -1148,7 +1158,8 @@ interface ResourceGraphDao {
             provenance.provenanceClass AS provenanceClass,
             provenance.derivationMethod AS derivationMethod,
             provenance.limitations AS limitations,
-            provenance.sourceRecordLocator AS sourceRecordLocator
+            provenance.sourceRecordLocator AS sourceRecordLocator,
+            target.sourceKey AS targetSortKey
         FROM relationship_edges edge
         INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
         INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
@@ -1161,12 +1172,54 @@ interface ResourceGraphDao {
           AND edge.relationshipType = 'cross_reference'
           AND resourceRelease.isActive = 1
           AND resourceRelease.isVerified = 1
+          AND (
+              :afterRelationshipId IS NULL
+              OR sourceAnchor.bookOrder > :afterBookOrder
+              OR (
+                  sourceAnchor.bookOrder = :afterBookOrder
+                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) > :afterChapter
+              )
+              OR (
+                  sourceAnchor.bookOrder = :afterBookOrder
+                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
+                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) > :afterVerse
+              )
+              OR (
+                  sourceAnchor.bookOrder = :afterBookOrder
+                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
+                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
+                  AND source.sourceKey > :afterSourceKey
+              )
+              OR (
+                  sourceAnchor.bookOrder = :afterBookOrder
+                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
+                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
+                  AND source.sourceKey = :afterSourceKey
+                  AND target.sourceKey > :afterTargetKey
+              )
+              OR (
+                  sourceAnchor.bookOrder = :afterBookOrder
+                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
+                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
+                  AND source.sourceKey = :afterSourceKey
+                  AND target.sourceKey = :afterTargetKey
+                  AND edge.relationshipId > :afterRelationshipId
+              )
+          )
         ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
                  CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey,
                  edge.relationshipId
-        LIMIT :limit OFFSET :offset
+        LIMIT :limit
     """)
-    suspend fun exploreCrossReferencePage(limit: Int, offset: Int): List<ExploreCrossReferenceView>
+    suspend fun exploreCrossReferencePage(
+        limit: Int,
+        afterBookOrder: Int?,
+        afterChapter: Int?,
+        afterVerse: Int?,
+        afterSourceKey: String?,
+        afterTargetKey: String?,
+        afterRelationshipId: String?
+    ): List<ExploreCrossReferenceView>
 }
 
 @Dao
