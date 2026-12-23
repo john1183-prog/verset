@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -741,7 +743,9 @@ object CrossReferenceLoader {
      * and foreign keys cannot detect valid-looking edits to labels or edge targets.
      * Stable ordering and length-prefixed nullable fields make the digest unambiguous.
      */
-    private fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
+    private suspend fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
+        val coroutineContext = currentCoroutineContext()
+        coroutineContext.ensureActive()
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String?) {
             val bytes = value?.toByteArray(Charsets.UTF_8)
@@ -768,7 +772,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         nodeCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("NODE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
@@ -787,7 +793,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         edgeCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("EDGE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
@@ -807,7 +815,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         provenanceCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("PROVENANCE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
@@ -825,7 +835,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         sourceCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("SOURCE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
@@ -842,7 +854,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         resourceCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("RESOURCE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
@@ -857,7 +871,9 @@ object CrossReferenceLoader {
             arrayOf(releaseId)
         )
         releaseCursor.use { cursor ->
+            var rowsChecked = 0
             while (cursor.moveToNext()) {
+                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
                 add("RELEASE")
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
