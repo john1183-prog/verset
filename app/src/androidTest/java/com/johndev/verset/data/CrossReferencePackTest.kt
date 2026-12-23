@@ -437,6 +437,30 @@ class CrossReferencePackTest {
             assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
             assertEquals(51, warmKeysetIds.size)
 
+            // Exercise the actual Room DAO query at the same deep cursor, not
+            // only the equivalent raw SQLite diagnostic statement.
+            val productionKeysetStartedAt = SystemClock.elapsedRealtime()
+            val productionKeysetPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = cursorTuple[0] as Int,
+                afterChapter = cursorTuple[1] as Int,
+                afterVerse = cursorTuple[2] as Int,
+                afterSourceKey = cursorTuple[3] as String,
+                afterTargetKey = cursorTuple[4] as String,
+                afterRelationshipId = cursorTuple[5] as String
+            )
+            val productionKeysetElapsedMs = SystemClock.elapsedRealtime() - productionKeysetStartedAt
+            assertEquals(
+                "Production DAO keyset page must match the stable OFFSET page",
+                warmOffsetIds,
+                productionKeysetPage.map { it.relationshipId }
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Production Room keyset deep page matched ${productionKeysetPage.size} IDs; " +
+                    "elapsed=${productionKeysetElapsedMs}ms."
+            )
+
             val offsetTimings = mutableListOf<Long>()
             val keysetTimings = mutableListOf<Long>()
             var stableNextOffsetIds = emptyList<String>()
