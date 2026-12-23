@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -169,6 +170,7 @@ fun VersetNavGraph(
                 NavigationBar {
                     tabs.forEach { tab ->
                         NavigationBarItem(
+                            modifier = Modifier.testTag("navigation-tab-${tab.route}"),
                             selected = selectedRoute == tab.route,
                             onClick = {
                                 navController.navigate(tab.route) {
