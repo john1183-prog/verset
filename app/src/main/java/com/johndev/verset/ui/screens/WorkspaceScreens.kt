@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -125,8 +126,10 @@ fun ExploreScreen(
     // Retain only the visible page. Cursor history is compact and lets the
     // user move backward without keeping hundreds of thousands of rows in RAM.
     var crossReferenceRows by remember { mutableStateOf<List<ExploreCrossReferenceView>>(emptyList()) }
-    var crossReferencePageStarts by remember {
-        mutableStateOf<List<ExploreCrossReferenceCursor?>>(listOf(null))
+    // Append cursor checkpoints in amortized O(1) time. Rebuilding the
+    // complete history list on every page made a long Explore session O(pages²).
+    val crossReferencePageStarts = remember {
+        mutableStateListOf<ExploreCrossReferenceCursor?>(null)
     }
     var crossReferencePageIndex by remember { mutableStateOf(0) }
     var crossReferenceHasMore by remember { mutableStateOf(false) }
@@ -167,12 +170,15 @@ fun ExploreScreen(
                 crossReferenceRows = page.take(50)
                 crossReferenceHasMore = page.size > 50
                 if (resetHistory) {
-                    crossReferencePageStarts = listOf(null)
+                    crossReferencePageStarts.clear()
+                    crossReferencePageStarts.add(null)
                     crossReferencePageIndex = 0
                 } else {
                     if (targetPageIndex > crossReferencePageIndex) {
-                        crossReferencePageStarts =
-                            crossReferencePageStarts.take(targetPageIndex) + cursor
+                        while (crossReferencePageStarts.size > targetPageIndex) {
+                            crossReferencePageStarts.removeAt(crossReferencePageStarts.lastIndex)
+                        }
+                        crossReferencePageStarts.add(cursor)
                     }
                     crossReferencePageIndex = targetPageIndex
                 }
@@ -200,7 +206,8 @@ fun ExploreScreen(
             loadCrossReferencePage(cursor = null, targetPageIndex = 0, resetHistory = true)
         } else {
             crossReferenceRows = emptyList()
-            crossReferencePageStarts = listOf(null)
+            crossReferencePageStarts.clear()
+            crossReferencePageStarts.add(null)
             crossReferencePageIndex = 0
             crossReferenceHasMore = false
         }
