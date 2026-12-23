@@ -752,7 +752,8 @@ fun ScriptureSearchScreen(
     onOpenVerse: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<com.johndev.verset.data.Verse>()) }
+    val results = remember { mutableStateListOf<com.johndev.verset.data.Verse>() }
+    val resultIds = remember { hashSetOf<Int>() }
     var totalCount by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -773,7 +774,8 @@ fun ScriptureSearchScreen(
         searchGeneration = generation
         val normalized = query.trim()
         if (normalized.length < 2) {
-            results = emptyList()
+            results.clear()
+            resultIds.clear()
             totalCount = 0
             loading = false
             loadingMore = false
@@ -782,7 +784,8 @@ fun ScriptureSearchScreen(
             return@LaunchedEffect
         }
 
-        results = emptyList()
+        results.clear()
+        resultIds.clear()
         totalCount = 0
         loading = true
         loadingMore = false
@@ -792,13 +795,15 @@ fun ScriptureSearchScreen(
         try {
             val result = repository.searchVerses(normalized, limit = 100, offset = 0)
             if (generation != searchGeneration) return@LaunchedEffect
-            results = result.verses
+            results.addAll(result.verses)
+            resultIds.addAll(result.verses.map { it.id })
             totalCount = result.totalCount
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             if (generation == searchGeneration) {
-                results = emptyList()
+                results.clear()
+                resultIds.clear()
                 totalCount = 0
                 error = failure.message ?: "Search failed."
             }
@@ -896,7 +901,9 @@ fun ScriptureSearchScreen(
                                                     totalCount = results.size
                                                     loadMoreError = "No additional results are available."
                                                 } else {
-                                                    results = (results + page.verses).distinctBy { it.id }
+                                                    page.verses.forEach { verse ->
+                                                        if (resultIds.add(verse.id)) results.add(verse)
+                                                    }
                                                     totalCount = page.totalCount
                                                 }
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
