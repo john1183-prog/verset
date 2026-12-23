@@ -703,6 +703,19 @@ class CrossReferencePackTest {
                 requireNotNull(release).contentSha256?.matches(Regex("^[0-9a-f]{64}$")) == true
             )
 
+            // A persisted verified flag is not sufficient for current-process
+            // access. Reader-facing repository flows stay empty until refresh
+            // validates the complete stored graph and its provenance.
+            CrossReferenceLoadState.available(
+                "Test current-session verification gate.",
+                hasResolved = false
+            )
+            val gatedRepository = BibleRepository(app.db)
+            assertTrue(
+                "Reader must not expose persisted graph rows before current-session verification",
+                gatedRepository.crossReferencesForPassage(genesis11!!.passageKey).first().isEmpty()
+            )
+
             val refreshStartedAt = SystemClock.elapsedRealtime()
             CrossReferenceLoader.refresh(context, app.db)
             val refreshElapsedMs = SystemClock.elapsedRealtime() - refreshStartedAt
@@ -710,6 +723,10 @@ class CrossReferencePackTest {
                 "An untouched installed graph should pass on-demand integrity verification",
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
+            )
+            assertTrue(
+                "Reader relationships become visible after successful current-session verification",
+                gatedRepository.crossReferencesForPassage(genesis11.passageKey).first().isNotEmpty()
             )
             Log.i(
                 "CrossReferencePackTest",
