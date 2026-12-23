@@ -753,7 +753,7 @@ fun ScriptureSearchScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val results = remember { mutableStateListOf<com.johndev.verset.data.Verse>() }
-    val resultIds = remember { hashSetOf<Int>() }
+    val resultIds = remember { hashSetOf<Long>() }
     var totalCount by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
