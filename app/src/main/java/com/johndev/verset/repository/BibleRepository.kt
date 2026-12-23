@@ -3,6 +3,7 @@ package com.johndev.verset.repository
 import androidx.room.withTransaction
 import com.johndev.verset.data.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
@@ -23,9 +24,18 @@ class BibleRepository(private val db: AppDatabase) {
     fun chapterFlow(bookIndex: Int, chapter: Int): Flow<List<Verse>> =
         db.verseDao().versesInChapter(bookIndex, chapter)
 
-    /** Streams source-authored cross-reference edges for a stable passage identity. */
+    /**
+     * Streams source-authored edges only after this process has verified the
+     * installed optional pack. A persisted isVerified flag records successful
+     * installation, not completion of the current process's integrity check.
+     */
     fun crossReferencesForPassage(passageKey: String): Flow<List<CrossReferenceView>> =
-        db.resourceGraphDao().crossReferencesForPassage(passageKey)
+        combine(
+            db.resourceGraphDao().crossReferencesForPassage(passageKey),
+            CrossReferenceLoadState.status
+        ) { references, status ->
+            if (status.phase == CrossReferencePackPhase.INSTALLED) references else emptyList()
+        }
 
     /** Returns a bounded keyset page of source-authored cross-reference edges for Explore. */
     suspend fun exploreCrossReferencePage(
