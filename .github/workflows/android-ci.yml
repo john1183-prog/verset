@@ -60,7 +60,10 @@ jobs:
           python3 tools/verify_crossreferences.py --source-root .ci/crossreferences-source --assets-root app/src/main/assets
 
       - name: Build debug APK and compile instrumentation tests
-        run: gradle assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease --stacktrace
+        run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
+
+      - name: Build release APK and bundle
+        run: gradle assembleRelease bundleRelease --stacktrace
 
       - name: Verify APK 16 KB page alignment
         run: |
