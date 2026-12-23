@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.johndev.verset.VersetApp
+import com.johndev.verset.repository.BibleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -225,15 +226,7 @@ class CrossReferencePackTest {
 
             // Production keyset pagination must preserve exact ordered identities
             // and page boundaries relative to the OFFSET baseline.
-            val keysetFirstPage = graphDao.exploreCrossReferencePageAfter(
-                limit = 51,
-                afterBookOrder = null,
-                afterChapter = null,
-                afterVerse = null,
-                afterSourceKey = null,
-                afterTargetKey = null,
-                afterRelationshipId = null
-            )
+            val keysetFirstPage = BibleRepository(app.db).exploreCrossReferencePage(limit = 51)
             assertEquals(
                 "First keyset page must match the OFFSET baseline",
                 firstExplorePage.map { it.relationshipId },
