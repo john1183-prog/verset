@@ -1272,17 +1272,28 @@ private fun CrossReferenceSheet(
     // the optional pack here too; the repository flow remains gated until the
     // integrity check has completed successfully.
     LaunchedEffect(app) {
-        if (
-            app != null &&
-            packStatus.phase == CrossReferencePackPhase.AVAILABLE &&
-            !packStatus.hasResolved
-        ) {
-            try {
-                CrossReferenceLoader.refresh(context.applicationContext, app.db)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The shared status exposes the failure; Scripture remains usable.
+        if (app != null) {
+            // Another screen may already be verifying. Wait for that attempt
+            // to finish instead of starting a competing refresh. If its owner
+            // is cancelled during navigation, the unresolved state below
+            // triggers a fresh attempt from this still-visible Reader.
+            var status = CrossReferenceLoadState.status.value
+            if (status.phase == CrossReferencePackPhase.VERIFYING) {
+                status = CrossReferenceLoadState.status.first {
+                    it.phase != CrossReferencePackPhase.VERIFYING
+                }
+            }
+            if (
+                status.phase == CrossReferencePackPhase.AVAILABLE &&
+                !status.hasResolved
+            ) {
+                try {
+                    CrossReferenceLoader.refresh(context.applicationContext, app.db)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The shared status exposes the failure; Scripture remains usable.
+                }
             }
         }
     }
