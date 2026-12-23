@@ -223,6 +223,38 @@ class CrossReferencePackTest {
                     intersect secondExplorePage.take(50).map { it.relationshipId }.toSet()).isEmpty()
             )
 
+            // Production keyset pagination must preserve exact ordered identities
+            // and page boundaries relative to the OFFSET baseline.
+            val keysetFirstPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = null,
+                afterChapter = null,
+                afterVerse = null,
+                afterSourceKey = null,
+                afterTargetKey = null,
+                afterRelationshipId = null
+            )
+            assertEquals(
+                "First keyset page must match the OFFSET baseline",
+                firstExplorePage.map { it.relationshipId },
+                keysetFirstPage.map { it.relationshipId }
+            )
+            val firstPageCursor = firstExplorePage[49]
+            val keysetSecondPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = firstPageCursor.sourceBookIndex,
+                afterChapter = firstPageCursor.sourceChapter,
+                afterVerse = firstPageCursor.sourceVerse,
+                afterSourceKey = firstPageCursor.sourceRecordKey,
+                afterTargetKey = firstPageCursor.targetSortKey,
+                afterRelationshipId = firstPageCursor.relationshipId
+            )
+            assertEquals(
+                "Second keyset page must match the OFFSET baseline",
+                secondExplorePage.map { it.relationshipId },
+                keysetSecondPage.map { it.relationshipId }
+            )
+
             // Measure the current OFFSET query at increasing depths. Keep this diagnostic
             // rather than enforcing emulator-specific latency thresholds in CI.
             for (offset in listOf(0, 75_000, 150_000)) {
