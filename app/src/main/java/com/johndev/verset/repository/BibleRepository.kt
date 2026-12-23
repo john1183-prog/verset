@@ -31,15 +31,25 @@ class BibleRepository(private val db: AppDatabase) {
     suspend fun exploreCrossReferencePage(
         limit: Int = 51,
         after: ExploreCrossReferenceCursor? = null
-    ): List<ExploreCrossReferenceView> = db.resourceGraphDao().exploreCrossReferencePageAfter(
-        limit = limit.coerceIn(1, 101),
-        afterBookOrder = after?.sourceBookIndex,
-        afterChapter = after?.sourceChapter,
-        afterVerse = after?.sourceVerse,
-        afterSourceKey = after?.sourceRecordKey,
-        afterTargetKey = after?.targetSortKey,
-        afterRelationshipId = after?.relationshipId
-    )
+    ): List<ExploreCrossReferenceView> {
+        val boundedLimit = limit.coerceIn(1, 101)
+        val dao = db.resourceGraphDao()
+        return if (after == null) {
+            // The first page has no cursor; offset zero is cheap and avoids an
+            // OR predicate that could weaken the deep-page keyset query plan.
+            dao.exploreCrossReferencePage(limit = boundedLimit, offset = 0)
+        } else {
+            dao.exploreCrossReferencePageAfter(
+                limit = boundedLimit,
+                afterBookOrder = after.sourceBookIndex,
+                afterChapter = after.sourceChapter,
+                afterVerse = after.sourceVerse,
+                afterSourceKey = after.sourceRecordKey,
+                afterTargetKey = after.targetSortKey,
+                afterRelationshipId = after.relationshipId
+            )
+        }
+    }
 
     /** Streams one verified book in canonical chapter/verse order for continuous reading. */
     fun bookFlow(bookIndex: Int): Flow<List<Verse>> =
