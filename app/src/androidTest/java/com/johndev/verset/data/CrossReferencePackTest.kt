@@ -500,6 +500,88 @@ class CrossReferencePackTest {
                     "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
                     "all five ordered identity comparisons passed."
             )
+            // Prototype a compact ordinal sidecar without changing the production schema.
+            // One ordered INSERT assigns dense integer ordinals once; page reads can then
+            // seek by ordinal and join only the requested 51 edge records.
+            val tempPagesBefore = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            database.execSQL("DROP TABLE IF EXISTS temp.explore_order_probe")
+            database.execSQL(
+                "CREATE TEMP TABLE explore_order_probe (" +
+                    "ordinal INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                    "relationshipId TEXT NOT NULL UNIQUE)"
+            )
+            val ordinalBuildStartedAt = SystemClock.elapsedRealtime()
+            database.execSQL(
+                "INSERT INTO temp.explore_order_probe(relationshipId) " +
+                    "SELECT edge.relationshipId $fromAndWhere $stableOrder"
+            )
+            val ordinalBuildElapsedMs = SystemClock.elapsedRealtime() - ordinalBuildStartedAt
+            val tempPagesAfter = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            val tempPageSize = database.query("PRAGMA temp.page_size", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            val indexedPageSql = exploreSql.substringBefore("FROM relationship_edges edge") + """
+                FROM temp.explore_order_probe orderIndex
+                INNER JOIN relationship_edges edge ON edge.relationshipId = orderIndex.relationshipId
+                INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+                INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+                INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+                INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+                INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+                INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+                INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+                WHERE orderIndex.ordinal > ?
+                  AND source.nodeType = 'phrase_anchor'
+                  AND edge.relationshipType = 'cross_reference'
+                  AND resourceRelease.isActive = 1
+                  AND resourceRelease.isVerified = 1
+                ORDER BY orderIndex.ordinal
+                LIMIT 51
+            """.trimIndent()
+            val indexedPage = { afterOrdinal: Long ->
+                database.query(indexedPageSql, arrayOf(afterOrdinal)).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            add(cursor.getString(0))
+                            // Consume the complete projection, as Room does, rather than
+                            // benchmarking an ID-only query against the production join.
+                            for (column in 1 until cursor.columnCount) cursor.getType(column)
+                        }
+                    }
+                }
+            }
+            val indexedFirstPage = indexedPage(0L)
+            val indexedSecondPage = indexedPage(50L)
+            val indexedDeepPage = indexedPage(150_051L)
+            assertEquals(firstExplorePage.map { it.relationshipId }, indexedFirstPage)
+            assertEquals(secondExplorePage.map { it.relationshipId }, indexedSecondPage)
+            assertEquals(warmOffsetIds, indexedDeepPage)
+            val indexedTimings = mutableListOf<Long>()
+            repeat(5) {
+                val indexedStartedAt = SystemClock.elapsedRealtime()
+                val ids = indexedPage(150_051L)
+                indexedTimings += SystemClock.elapsedRealtime() - indexedStartedAt
+                assertEquals("Ordinal page must preserve ordered relationship identity", warmOffsetIds, ids)
+            }
+            val indexedMedianMs = median(indexedTimings)
+            Log.i(
+                "CrossReferencePackTest",
+                "Ordinal sidecar prototype: rows=305891; build=${ordinalBuildElapsedMs}ms; " +
+                    "additionalTempPages=${tempPagesAfter - tempPagesBefore}; " +
+                    "tempPageSize=${tempPageSize}; estimatedTempBytes=" +
+                    "${(tempPagesAfter - tempPagesBefore) * tempPageSize}; " +
+                    "deepPageMedian=${indexedMedianMs}ms; rawDeepPageTimings=${indexedTimings}; " +
+                    "first, second and deep ordered identities matched OFFSET exactly. " +
+                    "Diagnostic only; production schema unchanged."
+            )
+
             // Verify keyset equivalence at the beginning, page boundary, a mid/deep
             // boundary, and the final row. The last-row cursor must yield an empty page.
             fun cursorAt(offset: Int): List<Any> =
