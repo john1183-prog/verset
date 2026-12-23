@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -64,19 +65,19 @@ class NavigationGraphStressTest {
             composeRule.waitForIdle()
 
             repeat(8) {
-                composeRule.onNodeWithContentDescription("Explore").performClick()
+                composeRule.onNodeWithText("Explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Explore").assertIsSelected()
 
-                composeRule.onNodeWithContentDescription("Read").performClick()
+                composeRule.onNodeWithText("Read").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Read").assertIsSelected()
 
-                composeRule.onNodeWithContentDescription("Library").performClick()
+                composeRule.onNodeWithText("Library").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Library").assertIsSelected()
 
-                composeRule.onNodeWithContentDescription("My Study").performClick()
+                composeRule.onNodeWithText("My Study").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("My Study").assertIsSelected()
 
