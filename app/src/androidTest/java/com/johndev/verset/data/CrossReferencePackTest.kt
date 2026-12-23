@@ -669,9 +669,8 @@ class CrossReferencePackTest {
                 verse = 1
             )
             assertNotNull("Genesis 1:1 should exist before importing its references", genesis11)
-            val references = graphDao.crossReferencesForPassage(
-                requireNotNull(genesis11).passageKey
-            ).first()
+            val genesisPassageKey = requireNotNull(genesis11).passageKey
+            val references = graphDao.crossReferencesForPassage(genesisPassageKey).first()
 
             val beginningReference = references.firstOrNull {
                 it.anchorPhrase == "beginning" &&
@@ -713,7 +712,7 @@ class CrossReferencePackTest {
             val gatedRepository = BibleRepository(app.db)
             assertTrue(
                 "Reader must not expose persisted graph rows before current-session verification",
-                gatedRepository.crossReferencesForPassage(genesis11!!.passageKey).first().isEmpty()
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isEmpty()
             )
 
             val refreshStartedAt = SystemClock.elapsedRealtime()
@@ -726,7 +725,7 @@ class CrossReferencePackTest {
             )
             assertTrue(
                 "Reader relationships become visible after successful current-session verification",
-                gatedRepository.crossReferencesForPassage(genesis11.passageKey).first().isNotEmpty()
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isNotEmpty()
             )
             Log.i(
                 "CrossReferencePackTest",
