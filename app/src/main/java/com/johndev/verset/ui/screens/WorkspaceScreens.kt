@@ -62,6 +62,7 @@ import com.johndev.verset.data.CrossReferenceLoadState
 import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.ExploreCrossReferenceView
+import com.johndev.verset.data.ExploreCrossReferenceCursor
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.data.ReadingHistoryEntry
 import com.johndev.verset.repository.BibleRepository
@@ -121,8 +122,13 @@ fun ExploreScreen(
     val bibleLoading by BibleLoadState.isLoading.collectAsState()
     val bibleError by BibleLoadState.errorMessage.collectAsState()
     val uriHandler = LocalUriHandler.current
+    // Retain only the visible page. Cursor history is compact and lets the
+    // user move backward without keeping hundreds of thousands of rows in RAM.
     var crossReferenceRows by remember { mutableStateOf<List<ExploreCrossReferenceView>>(emptyList()) }
-    var crossReferenceOffset by remember { mutableStateOf(0) }
+    var crossReferencePageStarts by remember {
+        mutableStateOf<List<ExploreCrossReferenceCursor?>>(listOf(null))
+    }
+    var crossReferencePageIndex by remember { mutableStateOf(0) }
     var crossReferenceHasMore by remember { mutableStateOf(false) }
     var crossReferenceLoading by remember { mutableStateOf(false) }
     var crossReferenceError by remember { mutableStateOf<String?>(null) }
@@ -147,18 +153,29 @@ fun ExploreScreen(
         }
     }
 
-    fun loadCrossReferencePage(reset: Boolean) {
+    fun loadCrossReferencePage(
+        cursor: ExploreCrossReferenceCursor?,
+        targetPageIndex: Int,
+        resetHistory: Boolean = false
+    ) {
         if (crossReferenceLoading) return
         scope.launch {
             crossReferenceLoading = true
             crossReferenceError = null
             try {
-                val offset = if (reset) 0 else crossReferenceOffset
-                val page = repository.exploreCrossReferencePage(limit = 51, offset = offset)
-                val visible = page.take(50)
-                crossReferenceRows = if (reset) visible else crossReferenceRows + visible
-                crossReferenceOffset = offset + visible.size
+                val page = repository.exploreCrossReferencePage(limit = 51, after = cursor)
+                crossReferenceRows = page.take(50)
                 crossReferenceHasMore = page.size > 50
+                if (resetHistory) {
+                    crossReferencePageStarts = listOf(null)
+                    crossReferencePageIndex = 0
+                } else {
+                    if (targetPageIndex > crossReferencePageIndex) {
+                        crossReferencePageStarts =
+                            crossReferencePageStarts.take(targetPageIndex) + cursor
+                    }
+                    crossReferencePageIndex = targetPageIndex
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -169,12 +186,22 @@ fun ExploreScreen(
         }
     }
 
+    fun cursorAfter(row: ExploreCrossReferenceView) = ExploreCrossReferenceCursor(
+        sourceBookIndex = row.sourceBookIndex,
+        sourceChapter = row.sourceChapter,
+        sourceVerse = row.sourceVerse,
+        sourceRecordKey = row.sourceRecordKey,
+        targetSortKey = row.targetSortKey,
+        relationshipId = row.relationshipId
+    )
+
     LaunchedEffect(crossReferenceStatus.phase) {
         if (crossReferenceStatus.phase == CrossReferencePackPhase.INSTALLED) {
-            loadCrossReferencePage(reset = true)
+            loadCrossReferencePage(cursor = null, targetPageIndex = 0, resetHistory = true)
         } else {
             crossReferenceRows = emptyList()
-            crossReferenceOffset = 0
+            crossReferencePageStarts = listOf(null)
+            crossReferencePageIndex = 0
             crossReferenceHasMore = false
         }
     }
@@ -421,19 +448,57 @@ fun ExploreScreen(
             crossReferenceError?.let { message ->
                 item {
                     Text(message, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { loadCrossReferencePage(reset = crossReferenceRows.isEmpty()) }) {
-                        Text("Retry")
-                    }
+                    TextButton(
+                        onClick = {
+                            loadCrossReferencePage(
+                                cursor = crossReferencePageStarts.getOrNull(crossReferencePageIndex),
+                                targetPageIndex = crossReferencePageIndex
+                            )
+                        }
+                    ) { Text("Retry") }
                 }
             }
             if (crossReferenceLoading) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
-            } else if (crossReferenceHasMore) {
+            } else if (crossReferencePageIndex > 0 || crossReferenceHasMore) {
                 item {
-                    OutlinedButton(
-                        onClick = { loadCrossReferencePage(reset = false) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                    ) { Text("Load more connections") }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (crossReferencePageIndex > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    val previousIndex = crossReferencePageIndex - 1
+                                    loadCrossReferencePage(
+                                        cursor = crossReferencePageStarts[previousIndex],
+                                        targetPageIndex = previousIndex
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Previous") }
+                        }
+                        Text(
+                            "Page ${crossReferencePageIndex + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (crossReferenceHasMore) {
+                            OutlinedButton(
+                                onClick = {
+                                    val last = crossReferenceRows.lastOrNull()
+                                    if (last != null) {
+                                        loadCrossReferencePage(
+                                            cursor = cursorAfter(last),
+                                            targetPageIndex = crossReferencePageIndex + 1
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Next") }
+                        }
+                    }
                 }
             }
         }
