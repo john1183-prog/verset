@@ -747,17 +747,18 @@ object CrossReferenceLoader {
         val coroutineContext = currentCoroutineContext()
         coroutineContext.ensureActive()
         val digest = MessageDigest.getInstance("SHA-256")
+        // Reuse the four-byte length prefix for every field. The previous
+        // implementation allocated a new ByteArray for every value, producing
+        // millions of tiny allocations while fingerprinting the full graph.
+        val lengthPrefix = ByteArray(Int.SIZE_BYTES)
         fun add(value: String?) {
             val bytes = value?.toByteArray(Charsets.UTF_8)
             val length = bytes?.size ?: -1
-            digest.update(
-                byteArrayOf(
-                    (length ushr 24).toByte(),
-                    (length ushr 16).toByte(),
-                    (length ushr 8).toByte(),
-                    length.toByte()
-                )
-            )
+            lengthPrefix[0] = (length ushr 24).toByte()
+            lengthPrefix[1] = (length ushr 16).toByte()
+            lengthPrefix[2] = (length ushr 8).toByte()
+            lengthPrefix[3] = length.toByte()
+            digest.update(lengthPrefix)
             if (bytes != null) digest.update(bytes)
         }
 
