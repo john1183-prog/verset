@@ -31,7 +31,7 @@ class BibleRepository(private val db: AppDatabase) {
     suspend fun exploreCrossReferencePage(
         limit: Int = 51,
         after: ExploreCrossReferenceCursor? = null
-    ): List<ExploreCrossReferenceView> = db.resourceGraphDao().exploreCrossReferencePage(
+    ): List<ExploreCrossReferenceView> = db.resourceGraphDao().exploreCrossReferencePageAfter(
         limit = limit.coerceIn(1, 101),
         afterBookOrder = after?.sourceBookIndex,
         afterChapter = after?.sourceChapter,
