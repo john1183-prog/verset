@@ -67,31 +67,31 @@ class NavigationGraphStressTest {
             repeat(8) {
                 composeRule.onNodeWithText("Explore").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("Explore").assertIsSelected()
+                composeRule.onNodeWithText("Explore").assertIsSelected()
 
                 composeRule.onNodeWithText("Read").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("Read").assertIsSelected()
+                composeRule.onNodeWithText("Read").assertIsSelected()
 
                 composeRule.onNodeWithText("Library").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("Library").assertIsSelected()
+                composeRule.onNodeWithText("Library").assertIsSelected()
 
                 composeRule.onNodeWithText("My Study").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("My Study").assertIsSelected()
+                composeRule.onNodeWithText("My Study").assertIsSelected()
 
                 composeRule.onNodeWithContentDescription("Search Scripture").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("My Study").assertIsSelected()
+                composeRule.onNodeWithText("My Study").assertIsSelected()
 
                 composeRule.onNodeWithContentDescription("Settings").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithContentDescription("My Study").assertIsSelected()
+                composeRule.onNodeWithText("My Study").assertIsSelected()
             }
         } finally {
             when (previousPackStatus.phase) {
