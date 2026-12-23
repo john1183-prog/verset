@@ -1215,22 +1215,19 @@ interface ResourceGraphDao {
           AND resourceRelease.isActive = 1
           AND resourceRelease.isVerified = 1
           AND (
-              :afterRelationshipId IS NULL
-              OR (
-                  sourceAnchor.bookOrder,
-                  CAST(sourceAnchor.chapterLabel AS INTEGER),
-                  CAST(sourceAnchor.startVerseLabel AS INTEGER),
-                  source.sourceKey,
-                  target.sourceKey,
-                  edge.relationshipId
-              ) > (
-                  :afterBookOrder,
-                  :afterChapter,
-                  :afterVerse,
-                  :afterSourceKey,
-                  :afterTargetKey,
-                  :afterRelationshipId
-              )
+              sourceAnchor.bookOrder,
+              CAST(sourceAnchor.chapterLabel AS INTEGER),
+              CAST(sourceAnchor.startVerseLabel AS INTEGER),
+              source.sourceKey,
+              target.sourceKey,
+              edge.relationshipId
+          ) > (
+              :afterBookOrder,
+              :afterChapter,
+              :afterVerse,
+              :afterSourceKey,
+              :afterTargetKey,
+              :afterRelationshipId
           )
         ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
                  CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey,
@@ -1239,12 +1236,12 @@ interface ResourceGraphDao {
     """)
     suspend fun exploreCrossReferencePageAfter(
         limit: Int,
-        afterBookOrder: Int?,
-        afterChapter: Int?,
-        afterVerse: Int?,
-        afterSourceKey: String?,
-        afterTargetKey: String?,
-        afterRelationshipId: String?
+        afterBookOrder: Int,
+        afterChapter: Int,
+        afterVerse: Int,
+        afterSourceKey: String,
+        afterTargetKey: String,
+        afterRelationshipId: String
     ): List<ExploreCrossReferenceView>
 }
 
