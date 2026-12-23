@@ -94,7 +94,7 @@ jobs:
     # Main and manual runs execute the full suite. The redesign branch runs the
     # backup/restore and export regression suites on each push, while reserving
     # the much heavier graph-import benchmark for full-suite runs.
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/perf/explore-keyset-bounded-paging' || github.head_ref == 'perf/explore-keyset-bounded-paging' || github.ref == 'refs/heads/redesign/database-v2' || github.ref == 'refs/heads/perf/explore-keyset-bounded-paging' || github.head_ref == 'perf/explore-keyset-bounded-paging'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/redesign/database-v2' || github.ref == 'refs/heads/perf/explore-keyset-bounded-paging' || github.head_ref == 'perf/explore-keyset-bounded-paging'
     runs-on: ubuntu-latest
     needs: build
     timeout-minutes: 30
