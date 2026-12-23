@@ -503,6 +503,11 @@ class CrossReferencePackTest {
             // Prototype a compact ordinal sidecar without changing the production schema.
             // One ordered INSERT assigns dense integer ordinals once; page reads can then
             // seek by ordinal and join only the requested 51 edge records.
+            // SQLite TEMP tables belong to one connection. Room's pooled database can
+            // otherwise execute the follow-up page query on a different connection.
+            // Pin this test-only prototype to one connection for its entire lifetime.
+            database.beginTransaction()
+            try {
             val tempPagesBefore = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
                 cursor.moveToFirst()
                 cursor.getLong(0)
@@ -581,6 +586,12 @@ class CrossReferencePackTest {
                     "first, second and deep ordered identities matched OFFSET exactly. " +
                     "Diagnostic only; production schema unchanged."
             )
+
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+                database.execSQL("DROP TABLE IF EXISTS temp.explore_order_probe")
+            }
 
             // Verify keyset equivalence at the beginning, page boundary, a mid/deep
             // boundary, and the final row. The last-row cursor must yield an empty page.
