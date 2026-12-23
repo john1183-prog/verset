@@ -516,7 +516,7 @@ class CrossReferencePackTest {
             val ordinalBuildStartedAt = SystemClock.elapsedRealtime()
             database.execSQL(
                 "INSERT INTO temp.explore_order_probe(relationshipId) " +
-                    "SELECT edge.relationshipId $fromAndWhere $stableOrder"
+                    "SELECT edge.relationshipId FROM $fromAndWhere $stableOrder"
             )
             val ordinalBuildElapsedMs = SystemClock.elapsedRealtime() - ordinalBuildStartedAt
             val tempPagesAfter = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
