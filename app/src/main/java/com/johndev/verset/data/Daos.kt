@@ -1172,38 +1172,64 @@ interface ResourceGraphDao {
           AND edge.relationshipType = 'cross_reference'
           AND resourceRelease.isActive = 1
           AND resourceRelease.isVerified = 1
+        ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
+                 CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey,
+                 edge.relationshipId
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun exploreCrossReferencePage(limit: Int, offset: Int): List<ExploreCrossReferenceView>
+
+    @Query("""
+        SELECT
+            edge.relationshipId AS relationshipId,
+            sourceAnchor.bookOrder AS sourceBookIndex,
+            CAST(sourceAnchor.chapterLabel AS INTEGER) AS sourceChapter,
+            CAST(sourceAnchor.startVerseLabel AS INTEGER) AS sourceVerse,
+            source.displayLabel AS sourcePhrase,
+            source.sourceKey AS sourceRecordKey,
+            targetAnchor.bookOrder AS targetBookIndex,
+            CAST(targetAnchor.chapterLabel AS INTEGER) AS targetChapter,
+            CAST(targetAnchor.startVerseLabel AS INTEGER) AS targetVerse,
+            target.displayLabel AS targetReference,
+            edge.relationshipType AS relationshipType,
+            provenanceSource.name AS sourceName,
+            provenanceSource.sourceUrl AS sourceUrl,
+            provenanceSource.licenseId AS licenseId,
+            provenanceSource.attribution AS attribution,
+            resourceRelease.sourceRevision AS sourceRevision,
+            provenance.provenanceClass AS provenanceClass,
+            provenance.derivationMethod AS derivationMethod,
+            provenance.limitations AS limitations,
+            provenance.sourceRecordLocator AS sourceRecordLocator,
+            target.sourceKey AS targetSortKey
+        FROM relationship_edges edge
+        INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+        INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+        INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+        INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+        INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+        INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+        INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+        WHERE source.nodeType = 'phrase_anchor'
+          AND edge.relationshipType = 'cross_reference'
+          AND resourceRelease.isActive = 1
+          AND resourceRelease.isVerified = 1
           AND (
               :afterRelationshipId IS NULL
-              OR sourceAnchor.bookOrder > :afterBookOrder
               OR (
-                  sourceAnchor.bookOrder = :afterBookOrder
-                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) > :afterChapter
-              )
-              OR (
-                  sourceAnchor.bookOrder = :afterBookOrder
-                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
-                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) > :afterVerse
-              )
-              OR (
-                  sourceAnchor.bookOrder = :afterBookOrder
-                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
-                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
-                  AND source.sourceKey > :afterSourceKey
-              )
-              OR (
-                  sourceAnchor.bookOrder = :afterBookOrder
-                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
-                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
-                  AND source.sourceKey = :afterSourceKey
-                  AND target.sourceKey > :afterTargetKey
-              )
-              OR (
-                  sourceAnchor.bookOrder = :afterBookOrder
-                  AND CAST(sourceAnchor.chapterLabel AS INTEGER) = :afterChapter
-                  AND CAST(sourceAnchor.startVerseLabel AS INTEGER) = :afterVerse
-                  AND source.sourceKey = :afterSourceKey
-                  AND target.sourceKey = :afterTargetKey
-                  AND edge.relationshipId > :afterRelationshipId
+                  sourceAnchor.bookOrder,
+                  CAST(sourceAnchor.chapterLabel AS INTEGER),
+                  CAST(sourceAnchor.startVerseLabel AS INTEGER),
+                  source.sourceKey,
+                  target.sourceKey,
+                  edge.relationshipId
+              ) > (
+                  :afterBookOrder,
+                  :afterChapter,
+                  :afterVerse,
+                  :afterSourceKey,
+                  :afterTargetKey,
+                  :afterRelationshipId
               )
           )
         ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
@@ -1211,7 +1237,7 @@ interface ResourceGraphDao {
                  edge.relationshipId
         LIMIT :limit
     """)
-    suspend fun exploreCrossReferencePage(
+    suspend fun exploreCrossReferencePageAfter(
         limit: Int,
         afterBookOrder: Int?,
         afterChapter: Int?,
