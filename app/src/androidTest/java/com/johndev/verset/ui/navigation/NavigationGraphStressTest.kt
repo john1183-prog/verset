@@ -4,7 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,33 +65,33 @@ class NavigationGraphStressTest {
             composeRule.waitForIdle()
 
             repeat(8) {
-                composeRule.onNodeWithText("Explore").performClick()
+                composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("Explore").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
 
-                composeRule.onNodeWithText("Read").performClick()
+                composeRule.onNodeWithTag("navigation-tab-reader").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("Read").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-reader").assertIsSelected()
 
-                composeRule.onNodeWithText("Library").performClick()
+                composeRule.onNodeWithTag("navigation-tab-library").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("Library").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-library").assertIsSelected()
 
-                composeRule.onNodeWithText("My Study").performClick()
+                composeRule.onNodeWithTag("navigation-tab-my_study").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("My Study").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
 
                 composeRule.onNodeWithContentDescription("Search Scripture").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("My Study").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
 
                 composeRule.onNodeWithContentDescription("Settings").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
-                composeRule.onNodeWithText("My Study").assertIsSelected()
+                composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
             }
         } finally {
             when (previousPackStatus.phase) {
