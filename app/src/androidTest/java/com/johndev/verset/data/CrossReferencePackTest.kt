@@ -214,6 +214,68 @@ class CrossReferencePackTest {
                 Log.i("CrossReferencePackTest", "SQLite dbstat unavailable: ${unsupported.message}")
             }
 
+            // Simulate removal of single-column indexes whose leftmost key is
+            // already covered by a surviving composite index. Restore them even
+            // if a planner assertion fails; this is diagnostic, not a migration.
+            val database = app.db.openHelper.writableDatabase
+            val redundantIndexCandidates = listOf(
+                "index_resource_releases_resourceId" to
+                    "CREATE INDEX index_resource_releases_resourceId ON resource_releases(resourceId)",
+                "index_text_units_resourceReleaseId" to
+                    "CREATE INDEX index_text_units_resourceReleaseId ON text_units(resourceReleaseId)",
+                "index_surface_terms_resourceReleaseId" to
+                    "CREATE INDEX index_surface_terms_resourceReleaseId ON surface_terms(resourceReleaseId)",
+                "index_resource_nodes_resourceReleaseId" to
+                    "CREATE INDEX index_resource_nodes_resourceReleaseId ON resource_nodes(resourceReleaseId)"
+            )
+            val candidateStorage = mutableMapOf<String, Long>()
+            try {
+                database.query(
+                    "SELECT name, pgsize FROM dbstat WHERE name IN (" +
+                        redundantIndexCandidates.joinToString(",") { "?" } + ")",
+                    redundantIndexCandidates.map { it.first }.toTypedArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) candidateStorage[cursor.getString(0)] = cursor.getLong(1)
+                }
+            } catch (unsupported: Exception) {
+                Log.i("CrossReferencePackTest", "Candidate index dbstat unavailable: ${unsupported.message}")
+            }
+            redundantIndexCandidates.forEach { (name, _) -> database.execSQL("DROP INDEX $name") }
+            try {
+                val candidatePlans = listOf(
+                    "resource_releases" to
+                        "EXPLAIN QUERY PLAN SELECT releaseId FROM resource_releases WHERE resourceId = ?",
+                    "text_units" to
+                        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM text_units WHERE resourceReleaseId = ?",
+                    "surface_terms" to
+                        "EXPLAIN QUERY PLAN SELECT token FROM surface_terms WHERE resourceReleaseId = ? LIMIT 1",
+                    "resource_nodes" to
+                        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = ?"
+                )
+                candidatePlans.forEach { (table, sql) ->
+                    val plan = database.query(sql, arrayOf(releaseId)).use { cursor ->
+                        buildList { while (cursor.moveToNext()) add(cursor.getString(3)) }
+                    }
+                    assertTrue(
+                        "Removing the candidate must not force a full scan of $table: ${plan.joinToString()}",
+                        plan.none { it.contains("SCAN $table", ignoreCase = true) }
+                    )
+                    assertTrue(
+                        "A surviving index must serve the $table lookup: ${plan.joinToString()}",
+                        plan.any { it.contains("USING", ignoreCase = true) }
+                    )
+                    Log.i("CrossReferencePackTest", "Without candidate, $table plan: ${plan.joinToString(" | ")}")
+                }
+                assertEquals(139_241, graphDao.nodeCountForRelease(releaseId))
+                assertEquals(305_891, graphDao.edgeCountForRelease(releaseId))
+                assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
+                Log.i(
+                    "CrossReferencePackTest",
+                    "Candidate single-column index storage bytes: ${candidateStorage.entries.joinToString { it.key + "=" + it.value }}"
+                )
+            } finally {
+                redundantIndexCandidates.forEach { (_, createSql) -> database.execSQL(createSql) }
+            }
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
