@@ -136,23 +136,11 @@ fun ExploreScreen(
     var crossReferenceLoading by remember { mutableStateOf(false) }
     var crossReferenceError by remember { mutableStateOf<String?>(null) }
 
-    // The optional graph can occupy hundreds of megabytes after installation.
-    // Verify it only when the user enters Explore, never during ordinary app startup.
-    // The process-wide status prevents repeating the expensive digest check on
-    // every recomposition or return to this screen.
+    // Start verification only when Explore is entered, but let the
+    // process-scoped loader finish even if the user navigates away.
     LaunchedEffect(app) {
-        if (
-            app != null &&
-            crossReferenceStatus.phase == CrossReferencePackPhase.AVAILABLE &&
-            !crossReferenceStatus.hasResolved
-        ) {
-            try {
-                CrossReferenceLoader.refresh(context.applicationContext, app.db)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // refresh() publishes a recoverable FAILED state for the resource card.
-            }
+        if (app != null) {
+            CrossReferenceLoader.refreshInBackground(context.applicationContext, app.db)
         }
     }
 
