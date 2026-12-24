@@ -449,16 +449,27 @@ object CrossReferenceLoader {
                 "The cross-reference book map must contain all 66 KJV books."
             }
 
-            val anchorRows = db.resourceGraphDao().passageAnchorsForEdition(KJV_EDITION)
-            val anchorIds = HashMap<Long, Long>(anchorRows.size)
-            for (anchor in anchorRows) {
-                val chapter = anchor.chapterLabel.toIntOrNull()
-                    ?: error("Invalid chapter label in a KJV passage anchor.")
-                val verse = anchor.startVerseLabel.toIntOrNull()
-                    ?: error("Invalid verse label in a KJV passage anchor.")
-                val key = passageAnchorKey(anchor.bookOrder, chapter, verse)
-                require(anchorIds.put(key, anchor.id) == null) {
-                    "Duplicate KJV passage anchor: $key"
+            // Stream anchors straight into the packed lookup map. Room's List-returning
+            // projection created 31k temporary DTOs that lived alongside this map.
+            val anchorIds = HashMap<Long, Long>(31_102)
+            db.openHelper.readableDatabase.query(
+                """
+                SELECT id, bookOrder, chapterLabel, startVerseLabel
+                FROM passage_anchors
+                WHERE editionId = ?
+                """.trimIndent(),
+                arrayOf(KJV_EDITION)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val bookOrder = cursor.getInt(1)
+                    val chapter = cursor.getString(2).toIntOrNull()
+                        ?: error("Invalid chapter label in a KJV passage anchor.")
+                    val verse = cursor.getString(3).toIntOrNull()
+                        ?: error("Invalid verse label in a KJV passage anchor.")
+                    val key = passageAnchorKey(bookOrder, chapter, verse)
+                    require(anchorIds.put(key, cursor.getLong(0)) == null) {
+                        "Duplicate KJV passage anchor: $key"
+                    }
                 }
             }
             require(anchorIds.size == 31_102) {
