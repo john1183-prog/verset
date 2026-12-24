@@ -26,7 +26,7 @@ data class ResourceEntity(
         childColumns = ["resourceId"],
         onDelete = ForeignKey.RESTRICT
     )],
-    indices = [Index("resourceId"), Index(value = ["resourceId", "version"], unique = true)]
+    indices = [Index(value = ["resourceId", "version"], unique = true)]
 )
 data class ResourceReleaseEntity(
     @PrimaryKey val releaseId: String,
@@ -133,7 +133,6 @@ data class PassageAnchorEntity(
         ForeignKey(entity = PassageAnchorEntity::class, parentColumns = ["id"], childColumns = ["passageAnchorId"], onDelete = ForeignKey.RESTRICT)
     ],
     indices = [
-        Index("resourceReleaseId"),
         Index("passageAnchorId"),
         Index(value = ["stableUnitKey"], unique = true),
         Index(value = ["resourceReleaseId", "unitType", "sequence"])
@@ -169,7 +168,6 @@ data class TextUnitFtsEntity(
         onDelete = ForeignKey.CASCADE
     )],
     indices = [
-        Index("resourceReleaseId"),
         Index(value = ["resourceReleaseId", "tokenLength"]),
         Index(value = ["resourceReleaseId", "initial"])
     ]
@@ -231,7 +229,6 @@ data class ProvenanceRecordEntity(
         )
     ],
     indices = [
-        Index("resourceReleaseId"),
         Index("passageAnchorId"),
         Index(value = ["resourceReleaseId", "sourceKey"], unique = true)
     ]
