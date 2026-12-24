@@ -974,13 +974,6 @@ interface EditionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(edition: BibleEditionEntity)
 }
-data class PassageAnchorLookup(
-    val id: Long,
-    val bookOrder: Int,
-    val chapterLabel: String,
-    val startVerseLabel: String
-)
-
 data class ExploreCrossReferenceCursor(
     val sourceBookIndex: Int,
     val sourceChapter: Int,
@@ -1068,13 +1061,6 @@ interface ResourceGraphDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAlignmentMembers(members: List<PassageAlignmentMemberEntity>)
-
-    @Query("""
-        SELECT id, bookOrder, chapterLabel, startVerseLabel
-        FROM passage_anchors
-        WHERE editionId = :editionId
-    """)
-    suspend fun passageAnchorsForEdition(editionId: String): List<PassageAnchorLookup>
 
     @Query("SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = :releaseId")
     suspend fun nodeCountForRelease(releaseId: String): Int
