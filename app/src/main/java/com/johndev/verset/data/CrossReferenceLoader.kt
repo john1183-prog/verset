@@ -584,17 +584,26 @@ object CrossReferenceLoader {
                 while (true) {
                     val line = reader.readLine() ?: break
                     lineNumber++
-                    val fields = line.split('\t')
-                    require(fields.size == 5) {
+                    // Scan the five TSV fields directly. split() allocates a list
+                    // and its backing storage for every one of the 63k source rows.
+                    val firstTab = line.indexOf('\t')
+                    val secondTab = line.indexOf('\t', firstTab + 1)
+                    val thirdTab = line.indexOf('\t', secondTab + 1)
+                    val fourthTab = line.indexOf('\t', thirdTab + 1)
+                    require(
+                        firstTab > 0 && secondTab > firstTab + 1 &&
+                            thirdTab > secondTab + 1 && fourthTab > thirdTab &&
+                            line.indexOf('\t', fourthTab + 1) == -1
+                    ) {
                         "Cross-reference record $lineNumber has an invalid field count."
                     }
-                    val abbreviation = fields[0]
-                    val chapter = fields[1].toIntOrNull()
+                    val abbreviation = line.substring(0, firstTab)
+                    val chapter = line.substring(firstTab + 1, secondTab).toIntOrNull()
                         ?: error("Invalid source chapter on cross-reference record $lineNumber.")
-                    val verse = fields[2].toIntOrNull()
+                    val verse = line.substring(secondTab + 1, thirdTab).toIntOrNull()
                         ?: error("Invalid source verse on cross-reference record $lineNumber.")
-                    val anchorPhrase = fields[3].trim()
-                    val references = fields[4]
+                    val anchorPhrase = line.substring(thirdTab + 1, fourthTab).trim()
+                    val references = line.substring(fourthTab + 1)
                     require(anchorPhrase.isNotEmpty() && references.isNotBlank()) {
                         "Empty phrase or target list on cross-reference record $lineNumber."
                     }
