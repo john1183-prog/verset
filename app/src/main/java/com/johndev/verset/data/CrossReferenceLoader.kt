@@ -450,13 +450,13 @@ object CrossReferenceLoader {
             }
 
             val anchorRows = db.resourceGraphDao().passageAnchorsForEdition(KJV_EDITION)
-            val anchorIds = HashMap<Triple<Int, Int, Int>, Long>(anchorRows.size)
+            val anchorIds = HashMap<Long, Long>(anchorRows.size)
             for (anchor in anchorRows) {
                 val chapter = anchor.chapterLabel.toIntOrNull()
                     ?: error("Invalid chapter label in a KJV passage anchor.")
                 val verse = anchor.startVerseLabel.toIntOrNull()
                     ?: error("Invalid verse label in a KJV passage anchor.")
-                val key = Triple(anchor.bookOrder, chapter, verse)
+                val key = passageAnchorKey(anchor.bookOrder, chapter, verse)
                 require(anchorIds.put(key, anchor.id) == null) {
                     "Duplicate KJV passage anchor: $key"
                 }
@@ -525,8 +525,11 @@ object CrossReferenceLoader {
             }
 
             CrossReferenceLoadState.installing(0, expectedRows)
-            val seenSourceRows = HashSet<String>(expectedUniqueRows)
-            val seenSourceVerses = HashSet<Triple<Int, Int, Int>>(expectedSourceVerses)
+            // The pinned source has one exact duplicate, adjacent to its first occurrence.
+            // The manifest's raw/unique/duplicate counts below fail closed if a future
+            // payload introduces non-adjacent duplicates; no global line set is needed.
+            var previousSourceRow: String? = null
+            val seenSourceVerses = HashSet<Long>(expectedSourceVerses)
             val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             val targetNodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             // Keep only the current write batch in memory. The database's unique
@@ -585,12 +588,13 @@ object CrossReferenceLoader {
 
                     val sourceBookOrder = bookIndexByAbbreviation[abbreviation]
                         ?: error("Unknown source book abbreviation on record $lineNumber.")
-                    val sourcePassage = Triple(sourceBookOrder, chapter, verse)
-                    val sourceAnchorId = anchorIds[sourcePassage]
-                        ?: error("Source passage does not exist in the bundled KJV: $sourcePassage")
-                    seenSourceVerses.add(sourcePassage)
+                    val sourcePassageKey = passageAnchorKey(sourceBookOrder, chapter, verse)
+                    val sourceAnchorId = anchorIds[sourcePassageKey]
+                        ?: error("Source passage does not exist in the bundled KJV: $abbreviation $chapter:$verse")
+                    seenSourceVerses.add(sourceAnchorId)
 
-                    if (seenSourceRows.add(line)) {
+                    if (line != previousSourceRow) {
+                        previousSourceRow = line
                         uniqueRows++
                         val sourceNodeKey = "$releaseId:source:$lineNumber"
                         nodeBatch += ResourceNodeEntity(
@@ -615,7 +619,7 @@ object CrossReferenceLoader {
                                 "$targetBookKey:${parsed.chapter}:${parsed.normalizedVerseSpec}"
                             val targetNodeKey = "$releaseId:target:$canonicalTargetKey"
                             val targetAnchorId = anchorIds[
-                                Triple(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
+                                passageAnchorKey(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
                             ] ?: error("Target passage does not exist in the bundled KJV: $rawTarget")
 
                             if (pendingTargetNodeKeys.add(targetNodeKey)) {
@@ -997,10 +1001,19 @@ object CrossReferenceLoader {
         return VerifiedPayload(actualSha256, expectedBytes)
     }
 
+    /** Packs a canonical (book, chapter, verse) tuple without allocating Triple keys. */
+    private fun passageAnchorKey(bookOrder: Int, chapter: Int, verse: Int): Long {
+        require(bookOrder in 0..0xffff && chapter in 0..0xffff && verse in 0..0xffff) {
+            "Passage coordinates exceed the packed anchor-key range."
+        }
+        return (bookOrder.toLong() shl 32) or
+            (chapter.toLong() shl 16) or verse.toLong()
+    }
+
     private fun parseTargetReference(
         reference: String,
         bookIndexByAbbreviation: Map<String, Int>,
-        anchorIds: Map<Triple<Int, Int, Int>, Long>
+        anchorIds: Map<Long, Long>
     ): ParsedTargetReference {
         val match = targetReferencePattern.matchEntire(reference.trim())
             ?: error("Malformed target reference: $reference")
@@ -1025,7 +1038,7 @@ object CrossReferenceLoader {
             }
             if (firstVerse == null) firstVerse = start
             for (verse in start..end) {
-                require(anchorIds.containsKey(Triple(bookOrder, chapter, verse))) {
+                require(anchorIds.containsKey(passageAnchorKey(bookOrder, chapter, verse))) {
                     "Target verse does not exist in the bundled KJV: $reference"
                 }
             }
