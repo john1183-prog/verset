@@ -527,8 +527,11 @@ object CrossReferenceLoader {
             CrossReferenceLoadState.installing(0, expectedRows)
             val seenSourceRows = HashSet<String>(expectedUniqueRows)
             val seenSourceVerses = HashSet<Triple<Int, Int, Int>>(expectedSourceVerses)
-            val seenTargetGroups = HashSet<String>(expectedTargetGroups)
             val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
+            val targetNodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
+            // Keep only the current write batch in memory. The database's unique
+            // indexes deduplicate target nodes already committed by earlier batches.
+            val pendingTargetNodeKeys = HashSet<String>(BATCH_SIZE + 64)
             val edgeBatch = ArrayList<RelationshipEdgeEntity>(BATCH_SIZE + 64)
 
             var processedRows = 0
@@ -538,16 +541,21 @@ object CrossReferenceLoader {
             var duplicateTargetGroups = 0
 
             suspend fun flushBatch() {
-                if (nodeBatch.isEmpty() && edgeBatch.isEmpty()) return
+                if (nodeBatch.isEmpty() && targetNodeBatch.isEmpty() && edgeBatch.isEmpty()) return
                 db.withTransaction {
                     if (nodeBatch.isNotEmpty()) {
                         db.resourceGraphDao().insertNodes(nodeBatch.toList())
+                    }
+                    if (targetNodeBatch.isNotEmpty()) {
+                        db.resourceGraphDao().insertNodesIgnoringDuplicates(targetNodeBatch.toList())
                     }
                     if (edgeBatch.isNotEmpty()) {
                         db.resourceGraphDao().insertEdges(edgeBatch.toList())
                     }
                 }
                 nodeBatch.clear()
+                targetNodeBatch.clear()
+                pendingTargetNodeKeys.clear()
                 edgeBatch.clear()
             }
 
@@ -610,8 +618,8 @@ object CrossReferenceLoader {
                                 Triple(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
                             ] ?: error("Target passage does not exist in the bundled KJV: $rawTarget")
 
-                            if (seenTargetGroups.add(canonicalTargetKey)) {
-                                nodeBatch += ResourceNodeEntity(
+                            if (pendingTargetNodeKeys.add(targetNodeKey)) {
+                                targetNodeBatch += ResourceNodeEntity(
                                     nodeKey = targetNodeKey,
                                     resourceReleaseId = releaseId,
                                     nodeType = "passage_reference",
@@ -640,7 +648,10 @@ object CrossReferenceLoader {
                     }
 
                     processedRows++
-                    if (nodeBatch.size >= BATCH_SIZE || edgeBatch.size >= BATCH_SIZE) {
+                    if (nodeBatch.size >= BATCH_SIZE ||
+                        targetNodeBatch.size >= BATCH_SIZE ||
+                        edgeBatch.size >= BATCH_SIZE
+                    ) {
                         flushBatch()
                     }
                     if (processedRows % 250 == 0) {
@@ -659,8 +670,10 @@ object CrossReferenceLoader {
             require(seenSourceVerses.size == expectedSourceVerses) {
                 "Unexpected source passage coverage: ${seenSourceVerses.size}."
             }
-            require(seenTargetGroups.size == expectedTargetGroups) {
-                "Expected $expectedTargetGroups target groups, found ${seenTargetGroups.size}."
+            val graphDao = db.resourceGraphDao()
+            val actualTargetNodeCount = graphDao.targetNodeCountForRelease(releaseId)
+            require(actualTargetNodeCount == expectedTargetGroups) {
+                "Expected $expectedTargetGroups target groups, stored $actualTargetNodeCount."
             }
             require(edgeCount == expectedEdges) {
                 "Expected $expectedEdges cross-reference edges, imported $edgeCount."
@@ -675,7 +688,6 @@ object CrossReferenceLoader {
                 "Unexpected duplicate target group count: $duplicateTargetGroups."
             }
 
-            val graphDao = db.resourceGraphDao()
             val actualNodeCount = graphDao.nodeCountForRelease(releaseId)
             val actualEdgeCount = graphDao.edgeCountForRelease(releaseId)
             val invalidEdges = graphDao.invalidEdgeCountForRelease(releaseId)
