@@ -217,7 +217,7 @@ class CrossReferencePackTest {
             // Simulate removal of single-column indexes whose leftmost key is
             // already covered by a surviving composite index. Restore them even
             // if a planner assertion fails; this is diagnostic, not a migration.
-            val database = app.db.openHelper.writableDatabase
+            val diagnosticDatabase = app.db.openHelper.writableDatabase
             val redundantIndexCandidates = listOf(
                 "index_resource_releases_resourceId" to
                     "CREATE INDEX index_resource_releases_resourceId ON resource_releases(resourceId)",
@@ -230,7 +230,7 @@ class CrossReferencePackTest {
             )
             val candidateStorage = mutableMapOf<String, Long>()
             try {
-                database.query(
+                diagnosticDatabase.query(
                     "SELECT name, pgsize FROM dbstat WHERE name IN (" +
                         redundantIndexCandidates.joinToString(",") { "?" } + ")",
                     redundantIndexCandidates.map { it.first }.toTypedArray()
@@ -240,8 +240,19 @@ class CrossReferencePackTest {
             } catch (unsupported: Exception) {
                 Log.i("CrossReferencePackTest", "Candidate index dbstat unavailable: ${unsupported.message}")
             }
-            redundantIndexCandidates.forEach { (name, _) -> database.execSQL("DROP INDEX $name") }
+            val existingCandidateNames = diagnosticDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type = ? AND name IN (" +
+                    redundantIndexCandidates.joinToString(",") { "?" } + ")",
+                arrayOf("index", *redundantIndexCandidates.map { it.first }.toTypedArray())
+            ).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            val droppedCandidates = mutableListOf<Pair<String, String>>()
             try {
+                redundantIndexCandidates.filter { it.first in existingCandidateNames }.forEach { candidate ->
+                    diagnosticDatabase.execSQL("DROP INDEX ${candidate.first}")
+                    droppedCandidates += candidate
+                }
                 val candidatePlans = listOf(
                     "resource_releases" to
                         "EXPLAIN QUERY PLAN SELECT releaseId FROM resource_releases WHERE resourceId = ?",
@@ -253,7 +264,7 @@ class CrossReferencePackTest {
                         "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = ?"
                 )
                 candidatePlans.forEach { (table, sql) ->
-                    val plan = database.query(sql, arrayOf(releaseId)).use { cursor ->
+                    val plan = diagnosticDatabase.query(sql, arrayOf(releaseId)).use { cursor ->
                         buildList { while (cursor.moveToNext()) add(cursor.getString(3)) }
                     }
                     assertTrue(
@@ -274,8 +285,10 @@ class CrossReferencePackTest {
                     "Candidate single-column index storage bytes: ${candidateStorage.entries.joinToString { it.key + "=" + it.value }}"
                 )
             } finally {
-                redundantIndexCandidates.forEach { (_, createSql) -> database.execSQL(createSql) }
+                droppedCandidates.forEach { (_, createSql) -> diagnosticDatabase.execSQL(createSql) }
             }
+
+
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
