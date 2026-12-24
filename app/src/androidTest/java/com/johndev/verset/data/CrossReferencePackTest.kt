@@ -716,12 +716,18 @@ class CrossReferencePackTest {
             )
 
             val refreshStartedAt = SystemClock.elapsedRealtime()
-            CrossReferenceLoader.refresh(context, app.db)
+            CrossReferenceLoader.refreshInBackground(context, app.db)
+            val refreshStatus = withTimeout(120_000) {
+                CrossReferenceLoadState.status.first { status ->
+                    status.phase == CrossReferencePackPhase.INSTALLED ||
+                        status.phase == CrossReferencePackPhase.FAILED
+                }
+            }
             val refreshElapsedMs = SystemClock.elapsedRealtime() - refreshStartedAt
             assertEquals(
-                "An untouched installed graph should pass on-demand integrity verification",
+                "The process-scoped background verifier should validate an untouched installed graph",
                 CrossReferencePackPhase.INSTALLED,
-                CrossReferenceLoadState.status.value.phase
+                refreshStatus.phase
             )
             assertTrue(
                 "Reader relationships become visible after successful current-session verification",
