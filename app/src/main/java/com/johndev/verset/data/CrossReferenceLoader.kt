@@ -346,8 +346,7 @@ object CrossReferenceLoader {
             try {
                 val manifest = readManifest(context)
                 val resourceId = manifest.getString("resourceId")
-                db.withTransaction {
-                    db.resourceDao().deactivateReleases(resourceId)
+                db.withTransaction {                    db.resourceDao().deactivateReleases(resourceId)
                     val releases = db.resourceDao().releasesByResource(resourceId)
                     for (release in releases) {
                         db.resourceDao().deleteRelease(release.releaseId)
@@ -451,7 +450,9 @@ object CrossReferenceLoader {
 
             // Stream anchors straight into the packed lookup map. Room's List-returning
             // projection created 31k temporary DTOs that lived alongside this map.
-            val anchorIds = HashMap<Long, Long>(31_102)
+            // Size for the final 31,102 entries at a 0.75 load factor. This avoids
+            // allocating a second bucket table and rehashing halfway through import.
+            val anchorIds = HashMap<Long, Long>(41_500)
             db.openHelper.readableDatabase.query(
                 """
                 SELECT id, bookOrder, chapterLabel, startVerseLabel
@@ -540,7 +541,8 @@ object CrossReferenceLoader {
             // The manifest's raw/unique/duplicate counts below fail closed if a future
             // payload introduces non-adjacent duplicates; no global line set is needed.
             var previousSourceRow: String? = null
-            val seenSourceVerses = HashSet<Long>(expectedSourceVerses)
+            // Match the final cardinality without a mid-import resize at the default load factor.
+            val seenSourceVerses = HashSet<Long>(41_500)
             val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             val targetNodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             // Keep only the current write batch in memory. The database's unique
@@ -696,8 +698,7 @@ object CrossReferenceLoader {
             require(expandedVerseCount == expectedExpandedVerses) {
                 "Unexpected expanded target reference count: $expandedVerseCount."
             }
-            require(processedRows - uniqueRows == expectedDuplicateRows) {
-                "Unexpected duplicate source row count."
+            require(processedRows - uniqueRows == expectedDuplicateRows) {                "Unexpected duplicate source row count."
             }
             require(duplicateTargetGroups == expectedDuplicateTargets) {
                 "Unexpected duplicate target group count: $duplicateTargetGroups."
