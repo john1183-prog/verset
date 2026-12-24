@@ -26,6 +26,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 
 /**
@@ -166,6 +167,7 @@ object CrossReferenceLoader {
 
     private val installMutex = Mutex()
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshScheduled = AtomicBoolean(false)
     private val targetReferencePattern = Regex("""^(.+?)\s+(\d+):(.+)$""")
     private val verseRangePattern = Regex("""^(\d+)(?:-(\d+))?$""")
 
@@ -244,6 +246,31 @@ object CrossReferenceLoader {
                     failure.message ?: "The installed cross-reference resource could not be verified."
                 )
                 throw failure
+            }
+        }
+    }
+
+    /**
+     * Runs optional-pack verification independently of a screen's lifecycle.
+     * Dismissing Reader or navigating away from Explore must not cancel a
+     * multi-minute integrity scan and force the next screen to start over.
+     * Concurrent screen requests are coalesced into one process-scoped job.
+     */
+    fun refreshInBackground(context: Context, db: AppDatabase) {
+        val status = CrossReferenceLoadState.status.value
+        if (status.phase != CrossReferencePackPhase.AVAILABLE || status.hasResolved) return
+        if (!refreshScheduled.compareAndSet(false, true)) return
+
+        val appContext = context.applicationContext
+        applicationScope.launch {
+            try {
+                refresh(appContext, db)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Background cross-reference verification failed", error)
+            } finally {
+                refreshScheduled.set(false)
             }
         }
     }
