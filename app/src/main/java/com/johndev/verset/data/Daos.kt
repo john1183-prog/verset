@@ -1054,6 +1054,9 @@ interface ResourceGraphDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertNodes(nodes: List<ResourceNodeEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNodesIgnoringDuplicates(nodes: List<ResourceNodeEntity>)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEdges(edges: List<RelationshipEdgeEntity>)
 
@@ -1075,6 +1078,12 @@ interface ResourceGraphDao {
 
     @Query("SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = :releaseId")
     suspend fun nodeCountForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM resource_nodes
+        WHERE resourceReleaseId = :releaseId AND nodeType = 'passage_reference'
+    """)
+    suspend fun targetNodeCountForRelease(releaseId: String): Int
 
     @Query("""
         SELECT COUNT(*)
