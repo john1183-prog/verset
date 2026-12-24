@@ -231,8 +231,8 @@ class CrossReferencePackTest {
             val candidateStorage = mutableMapOf<String, Long>()
             try {
                 diagnosticDatabase.query(
-                    "SELECT name, pgsize FROM dbstat WHERE name IN (" +
-                        redundantIndexCandidates.joinToString(",") { "?" } + ")",
+                    "SELECT name, SUM(pgsize) AS bytes FROM dbstat WHERE name IN (" +
+                        redundantIndexCandidates.joinToString(",") { "?" } + ") GROUP BY name",
                     redundantIndexCandidates.map { it.first }.toTypedArray()
                 ).use { cursor ->
                     while (cursor.moveToNext()) candidateStorage[cursor.getString(0)] = cursor.getLong(1)
