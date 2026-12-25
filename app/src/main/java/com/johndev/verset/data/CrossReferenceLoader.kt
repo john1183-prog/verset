@@ -566,6 +566,9 @@ object CrossReferenceLoader {
             var previousSourceRow: String? = null
             // Match the final cardinality without a mid-import resize at the default load factor.
             val seenSourceVerses = HashSet<Long>(41_500)
+            // Source rows are processed serially. Reuse this set rather than allocating
+            // roughly 63k short-lived HashSet instances during a full pack import.
+            val seenTargetsInRow = HashSet<String>()
             val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             val targetNodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
             // Keep only the current write batch in memory. The database's unique
@@ -651,7 +654,7 @@ object CrossReferenceLoader {
                             passageAnchorId = sourceAnchorId
                         )
 
-                        val seenTargetsInRow = HashSet<String>()
+                        seenTargetsInRow.clear()
                         // Walk target delimiters in place instead of allocating a
                         // list and its backing array for every source record.
                         var targetStart = 0
