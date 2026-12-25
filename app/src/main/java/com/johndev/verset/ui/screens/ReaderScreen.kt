@@ -1298,9 +1298,10 @@ private fun CrossReferenceSheet(
                     CrossReferencePackPhase.INSTALLED ->
                         "The installed dataset has no source records for this passage."
                     CrossReferencePackPhase.DOWNLOADING,
-                    CrossReferencePackPhase.VERIFYING,
                     CrossReferencePackPhase.INSTALLING ->
                         "The cross-reference resource is being installed. You can keep reading while it finishes."
+                    CrossReferencePackPhase.VERIFYING ->
+                        "Checking the cross-reference resource. You can keep reading; links appear after verification."
                     else ->
                         "The optional KJV cross-reference pack is not installed. Install it from Explore to browse these relationships offline."
                 }
