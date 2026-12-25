@@ -82,6 +82,12 @@ class CrossReferencePackTest {
             BibleLoadState.isLoading.first { isLoading -> !isLoading }
         }
         assertEquals(null, BibleLoadState.errorMessage.value)
+        // Let the automatic process-start verification settle before this test
+        // installs a fixture. Otherwise the startup job and fixture import can
+        // contend for the same install mutex and make the scheduling assertion racy.
+        withTimeout(180_000) {
+            CrossReferenceLoadState.status.first { status -> status.hasResolved }
+        }
 
         val payloadFile = File(context.cacheDir, "crossreferences-instrumentation-fixture.tsv")
         testContext.assets.open("kjv_crossreferences.tsv").use { input ->
