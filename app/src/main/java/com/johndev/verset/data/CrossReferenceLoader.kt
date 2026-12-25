@@ -850,138 +850,138 @@ object CrossReferenceLoader {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val digest = MessageDigest.getInstance("SHA-256")
-        // Reuse the four-byte length prefix for every field. The previous
-        // implementation allocated a new ByteArray for every value, producing
-        // millions of tiny allocations while fingerprinting the full graph.
-        val lengthPrefix = ByteArray(Int.SIZE_BYTES)
-        fun add(value: String?) {
-            val bytes = value?.toByteArray(Charsets.UTF_8)
-            val length = bytes?.size ?: -1
-            lengthPrefix[0] = (length ushr 24).toByte()
-            lengthPrefix[1] = (length ushr 16).toByte()
-            lengthPrefix[2] = (length ushr 8).toByte()
-            lengthPrefix[3] = length.toByte()
-            digest.update(lengthPrefix)
-            if (bytes != null) digest.update(bytes)
-        }
-
-        val nodeCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
-                   CAST(passageAnchorId AS TEXT)
-            FROM resource_nodes
-            WHERE resourceReleaseId = ?
-            ORDER BY nodeKey
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        nodeCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("NODE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            // Reuse the four-byte length prefix for every field. The previous
+            // implementation allocated a new ByteArray for every value, producing
+            // millions of tiny allocations while fingerprinting the full graph.
+            val lengthPrefix = ByteArray(Int.SIZE_BYTES)
+            fun add(value: String?) {
+                val bytes = value?.toByteArray(Charsets.UTF_8)
+                val length = bytes?.size ?: -1
+                lengthPrefix[0] = (length ushr 24).toByte()
+                lengthPrefix[1] = (length ushr 16).toByte()
+                lengthPrefix[2] = (length ushr 8).toByte()
+                lengthPrefix[3] = length.toByte()
+                digest.update(lengthPrefix)
+                if (bytes != null) digest.update(bytes)
             }
-        }
 
-        val edgeCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT relationshipId, sourceNodeKey, targetNodeKey,
-                   relationshipType, directionality, provenanceRecordId
-            FROM relationship_edges
-            WHERE sourceNodeKey IN (
-                SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+            val nodeCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
+                       CAST(passageAnchorId AS TEXT)
+                FROM resource_nodes
+                WHERE resourceReleaseId = ?
+                ORDER BY nodeKey
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            ORDER BY relationshipId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        edgeCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("EDGE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            nodeCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("NODE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
 
-        // Provenance is part of the relationship's meaning. Protect the source
-        // record, derivation notes, limitations, attribution and licence metadata
-        // with the same fingerprint as the graph edges that depend on them.
-        val provenanceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT provenanceRecordId, sourceId, resourceReleaseId, sourceRecordLocator,
-                   provenanceClass, derivationMethod, derivationVersion, limitations
-            FROM provenance_records
-            WHERE resourceReleaseId = ?
-            ORDER BY provenanceRecordId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        provenanceCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("PROVENANCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
-            }
-        }
-
-        val sourceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
-            FROM provenance_sources
-            WHERE sourceId IN (
-                SELECT sourceId FROM provenance_records WHERE resourceReleaseId = ?
+            val edgeCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT relationshipId, sourceNodeKey, targetNodeKey,
+                       relationshipType, directionality, provenanceRecordId
+                FROM relationship_edges
+                WHERE sourceNodeKey IN (
+                    SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+                )
+                ORDER BY relationshipId
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            ORDER BY sourceId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        sourceCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("SOURCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            edgeCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("EDGE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
 
-        val resourceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
-            FROM resources
-            WHERE resourceId = (
-                SELECT resourceId FROM resource_releases WHERE releaseId = ?
+            // Provenance is part of the relationship's meaning. Protect the source
+            // record, derivation notes, limitations, attribution and licence metadata
+            // with the same fingerprint as the graph edges that depend on them.
+            val provenanceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT provenanceRecordId, sourceId, resourceReleaseId, sourceRecordLocator,
+                       provenanceClass, derivationMethod, derivationVersion, limitations
+                FROM provenance_records
+                WHERE resourceReleaseId = ?
+                ORDER BY provenanceRecordId
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        resourceCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("RESOURCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            provenanceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("PROVENANCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
 
-        val releaseCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
-            FROM resource_releases
-            WHERE releaseId = ?
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        releaseCursor.use { cursor ->
-            var rowsChecked = 0
-            while (cursor.moveToNext()) {
-                if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
-                add("RELEASE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            val sourceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
+                FROM provenance_sources
+                WHERE sourceId IN (
+                    SELECT sourceId FROM provenance_records WHERE resourceReleaseId = ?
+                )
+                ORDER BY sourceId
+                """.trimIndent(),
+                arrayOf(releaseId)
+            )
+            sourceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("SOURCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
+
+            val resourceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
+                FROM resources
+                WHERE resourceId = (
+                    SELECT resourceId FROM resource_releases WHERE releaseId = ?
+                )
+                """.trimIndent(),
+                arrayOf(releaseId)
+            )
+            resourceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("RESOURCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
+            }
+
+            val releaseCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
+                FROM resource_releases
+                WHERE releaseId = ?
+                """.trimIndent(),
+                arrayOf(releaseId)
+            )
+            releaseCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("RELEASE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
+            }
             return digest.digest().toHex()
         } finally {
             Process.setThreadPriority(previousThreadPriority)
