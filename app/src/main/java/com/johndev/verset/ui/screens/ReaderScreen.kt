@@ -1268,13 +1268,6 @@ private fun CrossReferenceSheet(
     val packStatus by CrossReferenceLoadState.status.collectAsState()
     val uriHandler = LocalUriHandler.current
 
-    // Reader can be entered directly. Verification belongs to the
-    // process, not this sheet, so dismissing it cannot restart a full graph scan.
-    LaunchedEffect(app) {
-        if (app != null) {
-            CrossReferenceLoader.refreshInBackground(context.applicationContext, app.db)
-        }
-    }
     val sourceRecord = references.firstOrNull()
     var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
         mutableStateOf(false)
