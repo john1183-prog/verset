@@ -791,7 +791,26 @@ class CrossReferencePackTest {
             )
 
             val refreshStartedAt = SystemClock.elapsedRealtime()
-            CrossReferenceLoader.refreshInBackground(context, app.db)
+            CrossReferenceLoader.refreshInBackground(
+                context,
+                app.db,
+                delayMillis = 500L
+            )
+            assertEquals(
+                "A queued verification must publish its busy state immediately",
+                CrossReferencePackPhase.VERIFYING,
+                CrossReferenceLoadState.status.value.phase
+            )
+            assertTrue(
+                "Reader relationships must remain gated during the verification delay",
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isEmpty()
+            )
+            delay(100L)
+            assertEquals(
+                "Verification must remain visibly busy until its background scan starts",
+                CrossReferencePackPhase.VERIFYING,
+                CrossReferenceLoadState.status.value.phase
+            )
             val refreshStatus = withTimeout(120_000) {
                 CrossReferenceLoadState.status.first { status ->
                     status.phase == CrossReferencePackPhase.INSTALLED ||
