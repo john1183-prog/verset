@@ -102,7 +102,9 @@ class NavigationGraphStressTest {
             }
             composeRule.waitForIdle()
 
-            repeat(8) { cycle ->
+            val navigationCycleTimingsMs = ArrayList<Long>(24)
+            repeat(24) { cycle ->
+                val cycleStartedAt = SystemClock.elapsedRealtime()
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
@@ -130,15 +132,27 @@ class NavigationGraphStressTest {
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
-                if (cycle == 0) {
-                    assertEquals(
-                        "The full graph scan must still be running during navigation",
-                        CrossReferencePackPhase.VERIFYING,
-                        CrossReferenceLoadState.status.value.phase
-                    )
-                }
+                assertEquals(
+                    "The full graph scan must remain active throughout navigation cycle ${cycle + 1}",
+                    CrossReferencePackPhase.VERIFYING,
+                    CrossReferenceLoadState.status.value.phase
+                )
+                navigationCycleTimingsMs += SystemClock.elapsedRealtime() - cycleStartedAt
             }
             val navigationElapsedMs = SystemClock.elapsedRealtime() - verificationStartedAt
+            val sortedCycleTimingsMs = navigationCycleTimingsMs.sorted()
+            val medianCycleMs = (
+                sortedCycleTimingsMs[sortedCycleTimingsMs.size / 2 - 1] +
+                    sortedCycleTimingsMs[sortedCycleTimingsMs.size / 2]
+                ) / 2
+            val p95CycleMs = sortedCycleTimingsMs[
+                (sortedCycleTimingsMs.size * 95 + 99) / 100 - 1
+            ]
+            val maxCycleMs = sortedCycleTimingsMs.last()
+            Log.i(
+                "NavigationGraphStressTest",
+                "Cycle timing across 24 cycles: median=${medianCycleMs}ms, p95=${p95CycleMs}ms, max=${maxCycleMs}ms."
+            )
             assertEquals(
                 "Verification should remain active after the route stress sequence",
                 CrossReferencePackPhase.VERIFYING,
@@ -146,7 +160,7 @@ class NavigationGraphStressTest {
             )
             Log.i(
                 "NavigationGraphStressTest",
-                "Completed 8 tab/secondary-route cycles in ${navigationElapsedMs}ms while full graph verification remained active."
+                "Completed 24 tab/secondary-route cycles in ${navigationElapsedMs}ms while full graph verification remained active."
             )
             withTimeout(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
