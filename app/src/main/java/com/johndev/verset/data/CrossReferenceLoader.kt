@@ -1,6 +1,7 @@
 package com.johndev.verset.data
 
 import android.content.Context
+import android.os.Process
 import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
@@ -841,7 +842,14 @@ object CrossReferenceLoader {
     private suspend fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
         val coroutineContext = currentCoroutineContext()
         coroutineContext.ensureActive()
-        val digest = MessageDigest.getInstance("SHA-256")
+        // This synchronous cursor scan can run for tens of seconds on the full
+        // graph. Lower only the current worker's priority and always restore it:
+        // Dispatchers.IO reuses threads, so leaking priority would hurt unrelated work.
+        val threadId = Process.myTid()
+        val previousThreadPriority = Process.getThreadPriority(threadId)
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            val digest = MessageDigest.getInstance("SHA-256")
         // Reuse the four-byte length prefix for every field. The previous
         // implementation allocated a new ByteArray for every value, producing
         // millions of tiny allocations while fingerprinting the full graph.
@@ -974,7 +982,10 @@ object CrossReferenceLoader {
                 for (index in 0 until cursor.columnCount) add(cursor.getString(index))
             }
         }
-        return digest.digest().toHex()
+            return digest.digest().toHex()
+        } finally {
+            Process.setThreadPriority(previousThreadPriority)
+        }
     }
 
     private suspend fun downloadPayload(context: Context, source: JSONObject): File {
