@@ -5,6 +5,7 @@ import android.util.Log
 import com.johndev.verset.data.AppDatabase
 import com.johndev.verset.data.BibleLoadState
 import com.johndev.verset.data.BibleLoader
+import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.LegacyDatabaseCleanup
 import com.johndev.verset.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,15 @@ class VersetApp : Application() {
 
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db)
+                // Optional graph verification is not a navigation side effect.
+                // Let the first screen settle after Scripture initialization,
+                // then verify from the process-scoped loader even if no screen
+                // ever opens Explore or the Reader cross-reference sheet.
+                CrossReferenceLoader.refreshInBackground(
+                    this@VersetApp,
+                    db,
+                    delayMillis = 5_000L
+                )
             } catch (error: Exception) {
                 BibleLoadState.setError(error.message ?: "Unknown resource installation error")
                 Log.e("VersetApp", "Bible resource initialization failed", error)
