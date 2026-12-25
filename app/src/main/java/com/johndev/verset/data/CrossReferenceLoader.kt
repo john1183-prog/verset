@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -256,16 +257,37 @@ object CrossReferenceLoader {
      * multi-minute integrity scan and force the next screen to start over.
      * Concurrent screen requests are coalesced into one process-scoped job.
      */
-    fun refreshInBackground(context: Context, db: AppDatabase) {
+    fun refreshInBackground(
+        context: Context,
+        db: AppDatabase,
+        delayMillis: Long = 0L
+    ) {
+        require(delayMillis >= 0L) { "The verification delay cannot be negative." }
         val status = CrossReferenceLoadState.status.value
         if (status.phase != CrossReferencePackPhase.AVAILABLE || status.hasResolved) return
         if (!refreshScheduled.compareAndSet(false, true)) return
 
+        // Publish the busy state before queueing or delaying the job. Otherwise
+        // Explore can briefly offer installation while verification already owns
+        // the process-wide refresh slot.
+        CrossReferenceLoadState.verifying(
+            if (delayMillis > 0L) {
+                "Integrity verification is scheduled in the background."
+            } else {
+                "Verifying the installed offline resource."
+            }
+        )
+
         val appContext = context.applicationContext
         applicationScope.launch {
             try {
+                if (delayMillis > 0L) delay(delayMillis)
                 refresh(appContext, db)
             } catch (cancelled: CancellationException) {
+                CrossReferenceLoadState.available(
+                    "Verification was interrupted. It will be retried on the next app start.",
+                    hasResolved = false
+                )
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Background cross-reference verification failed", error)
