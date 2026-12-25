@@ -629,8 +629,14 @@ object CrossReferenceLoader {
                         )
 
                         val seenTargetsInRow = HashSet<String>()
-                        val targetGroups = references.split('|')
-                        for ((targetIndex, rawTarget) in targetGroups.withIndex()) {
+                        // Walk target delimiters in place instead of allocating a
+                        // list and its backing array for every source record.
+                        var targetStart = 0
+                        var targetIndex = 0
+                        while (true) {
+                            val separator = references.indexOf('|', targetStart)
+                            val targetEnd = if (separator < 0) references.length else separator
+                            val rawTarget = references.substring(targetStart, targetEnd)
                             val parsed = parseTargetReference(
                                 rawTarget,
                                 bookIndexByAbbreviation,
@@ -655,21 +661,24 @@ object CrossReferenceLoader {
                                 )
                             }
 
-                            if (!seenTargetsInRow.add(canonicalTargetKey)) {
+                            if (seenTargetsInRow.add(canonicalTargetKey)) {
+                                edgeBatch += RelationshipEdgeEntity(
+                                    relationshipId = "$releaseId:edge:$lineNumber:$targetIndex",
+                                    sourceNodeKey = sourceNodeKey,
+                                    targetNodeKey = targetNodeKey,
+                                    relationshipType = "cross_reference",
+                                    directionality = "directed",
+                                    provenanceRecordId = provenanceRecordId
+                                )
+                                edgeCount++
+                                expandedVerseCount += parsed.expandedVerseCount
+                            } else {
                                 duplicateTargetGroups++
-                                continue
                             }
 
-                            edgeBatch += RelationshipEdgeEntity(
-                                relationshipId = "$releaseId:edge:$lineNumber:$targetIndex",
-                                sourceNodeKey = sourceNodeKey,
-                                targetNodeKey = targetNodeKey,
-                                relationshipType = "cross_reference",
-                                directionality = "directed",
-                                provenanceRecordId = provenanceRecordId
-                            )
-                            edgeCount++
-                            expandedVerseCount += parsed.expandedVerseCount
+                            if (separator < 0) break
+                            targetStart = separator + 1
+                            targetIndex++
                         }
                     }
 
