@@ -136,14 +136,6 @@ fun ExploreScreen(
     var crossReferenceLoading by remember { mutableStateOf(false) }
     var crossReferenceError by remember { mutableStateOf<String?>(null) }
 
-    // Start verification only when Explore is entered, but let the
-    // process-scoped loader finish even if the user navigates away.
-    LaunchedEffect(app) {
-        if (app != null) {
-            CrossReferenceLoader.refreshInBackground(context.applicationContext, app.db)
-        }
-    }
-
     fun loadCrossReferencePage(
         cursor: ExploreCrossReferenceCursor?,
         targetPageIndex: Int,
