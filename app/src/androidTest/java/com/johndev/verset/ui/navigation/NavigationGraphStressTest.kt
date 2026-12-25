@@ -45,50 +45,30 @@ class NavigationGraphStressTest {
         }
         assertEquals("Bundled Scripture must be available for navigation testing", null, BibleLoadState.errorMessage.value)
 
-        // Wait for process-start verification, then ensure this test has a real
-        // installed graph to re-verify. The test fixture is pinned and hash-checked
-        // by the same importer used in production.
+        // Wait for startup's optional-pack check before forcing each state.
         withTimeout(180_000) {
             CrossReferenceLoadState.status.first { status -> status.hasResolved }
         }
         val resourceId = "org.verseweb.crossreferences.kjv"
         val expectedReleaseId = "$resourceId@1235f5c2"
-        val activeRelease = app.db.resourceDao().activeRelease(resourceId)
-        if (activeRelease?.releaseId != expectedReleaseId || !activeRelease.isVerified) {
-            val fixture = File(context.cacheDir, "crossreferences-navigation-fixture.tsv")
-            try {
-                InstrumentationRegistry.getInstrumentation().context.assets
-                    .open("kjv_crossreferences.tsv").use { input ->
-                        fixture.outputStream().buffered().use { output -> input.copyTo(output) }
-                    }
-                CrossReferenceLoader.installFromFile(context, app.db, fixture)
-            } finally {
-                fixture.delete()
-            }
-        }
-        assertEquals(expectedReleaseId, app.db.resourceDao().activeRelease(resourceId)?.releaseId)
-
-        val studyDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         val previousPackStatus = CrossReferenceLoadState.status.value
+        val studyDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
-            // Re-run the actual full persisted-content and provenance verification
-            // while Compose navigation is exercised. This closes the old test gap:
-            // the previous stress test explicitly suppressed the expensive scan.
-            CrossReferenceLoadState.available(
-                "Navigation stress test is starting a full graph verification.",
-                hasResolved = false
-            )
-            CrossReferenceLoader.refreshInBackground(context, app.db)
-            withTimeout(5_000) {
-                CrossReferenceLoadState.status.first { status ->
-                    status.phase == CrossReferencePackPhase.VERIFYING
-                }
+            // Start from a genuinely absent optional graph while preserving the
+            // bundled Bible database. This verifies that core navigation does not
+            // depend on cross-reference availability.
+            if (app.db.resourceDao().activeRelease(resourceId) != null) {
+                CrossReferenceLoader.remove(context, app.db)
             }
-            val verificationStartedAt = SystemClock.elapsedRealtime()
+            assertEquals(null, app.db.resourceDao().activeRelease(resourceId))
+            CrossReferenceLoadState.available(
+                "Navigation test: optional cross-reference pack is absent.",
+                hasResolved = true
+            )
+
             val repository = BibleRepository(app.db)
             val studyRepository = StudyRepository(studyDatabase)
             val prefs = Prefs(context)
-
             composeRule.setContent {
                 VersetTheme {
                     VersetNavGraph(
@@ -102,9 +82,7 @@ class NavigationGraphStressTest {
             }
             composeRule.waitForIdle()
 
-            val navigationCycleTimingsMs = ArrayList<Long>(24)
-            repeat(24) { cycle ->
-                val cycleStartedAt = SystemClock.elapsedRealtime()
+            fun exerciseNavigationCycle() {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
@@ -132,6 +110,52 @@ class NavigationGraphStressTest {
                 composeRule.onNodeWithContentDescription("Back").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
+            }
+
+            // Exercise the same routes with the pack absent, with a failed status,
+            // and with the unresolved state left by an interrupted verification.
+            exerciseNavigationCycle()
+            CrossReferenceLoadState.failed("Simulated verification failure for navigation coverage.")
+            exerciseNavigationCycle()
+            CrossReferenceLoadState.available(
+                "Simulated interrupted verification for navigation coverage.",
+                hasResolved = false
+            )
+            exerciseNavigationCycle()
+
+            val activeRelease = app.db.resourceDao().activeRelease(resourceId)
+            if (activeRelease?.releaseId != expectedReleaseId || !activeRelease.isVerified) {
+                val fixture = File(context.cacheDir, "crossreferences-navigation-fixture.tsv")
+                try {
+                    InstrumentationRegistry.getInstrumentation().context.assets
+                        .open("kjv_crossreferences.tsv").use { input ->
+                            fixture.outputStream().buffered().use { output -> input.copyTo(output) }
+                        }
+                    CrossReferenceLoader.installFromFile(context, app.db, fixture)
+                } finally {
+                    fixture.delete()
+                }
+            }
+            assertEquals(expectedReleaseId, app.db.resourceDao().activeRelease(resourceId)?.releaseId)
+
+            // Re-run the actual full persisted-content and provenance verification
+            // while Compose navigation is exercised. This closes the old test gap:
+            // the previous stress test explicitly suppressed the expensive scan.
+            CrossReferenceLoadState.available(
+                "Navigation stress test is starting a full graph verification.",
+                hasResolved = false
+            )
+            CrossReferenceLoader.refreshInBackground(context, app.db)
+            withTimeout(5_000) {
+                CrossReferenceLoadState.status.first { status ->
+                    status.phase == CrossReferencePackPhase.VERIFYING
+                }
+            }
+            val verificationStartedAt = SystemClock.elapsedRealtime()
+            val navigationCycleTimingsMs = ArrayList<Long>(24)
+            repeat(24) { cycle ->
+                val cycleStartedAt = SystemClock.elapsedRealtime()
+                exerciseNavigationCycle()
                 assertEquals(
                     "The full graph scan must remain active throughout navigation cycle ${cycle + 1}",
                     CrossReferencePackPhase.VERIFYING,
@@ -170,6 +194,8 @@ class NavigationGraphStressTest {
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
             )
+            // Confirm the fully installed state remains navigable too.
+            exerciseNavigationCycle()
         } finally {
             when (previousPackStatus.phase) {
                 CrossReferencePackPhase.INSTALLED ->
