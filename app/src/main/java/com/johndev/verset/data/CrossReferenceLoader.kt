@@ -1,7 +1,11 @@
 package com.johndev.verset.data
 
+import com.johndev.verset.BuildConfig
+
 import android.content.Context
+import android.os.Debug
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
@@ -867,7 +871,22 @@ object CrossReferenceLoader {
                 digest.update(lengthPrefix)
                 if (bytes != null) digest.update(bytes)
             }
+            // Debug-only checkpoints isolate which SQLite cursor scan accounts for
+            // transient native-heap/PSS growth. Release builds pay no sampling cost.
+            fun logVerificationStage(stage: String, startedAt: Long) {
+                if (!BuildConfig.DEBUG) return
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                Log.i(
+                    TAG,
+                    "Graph verification stage=$stage, " +
+                        "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}, " +
+                        "processPss=${memoryInfo.totalPss}KiB, " +
+                        "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B."
+                )
+            }
 
+            var stageStartedAt = SystemClock.elapsedRealtime()
             val nodeCursor = db.openHelper.readableDatabase.query(
                 """
                 SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
@@ -886,7 +905,9 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("nodes", stageStartedAt)
 
+            stageStartedAt = SystemClock.elapsedRealtime()
             val edgeCursor = db.openHelper.readableDatabase.query(
                 """
                 SELECT relationshipId, sourceNodeKey, targetNodeKey,
@@ -907,8 +928,10 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("edges", stageStartedAt)
 
-            // Provenance is part of the relationship's meaning. Protect the source
+            // Provenance is part of the relationship's meaning.
+            stageStartedAt = SystemClock.elapsedRealtime() Protect the source
             // record, derivation notes, limitations, attribution and licence metadata
             // with the same fingerprint as the graph edges that depend on them.
             val provenanceCursor = db.openHelper.readableDatabase.query(
@@ -929,7 +952,9 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("provenance-records", stageStartedAt)
 
+            stageStartedAt = SystemClock.elapsedRealtime()
             val sourceCursor = db.openHelper.readableDatabase.query(
                 """
                 SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
@@ -949,7 +974,9 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("provenance-sources", stageStartedAt)
 
+            stageStartedAt = SystemClock.elapsedRealtime()
             val resourceCursor = db.openHelper.readableDatabase.query(
                 """
                 SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
@@ -968,7 +995,9 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("resource", stageStartedAt)
 
+            stageStartedAt = SystemClock.elapsedRealtime()
             val releaseCursor = db.openHelper.readableDatabase.query(
                 """
                 SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
@@ -985,6 +1014,7 @@ object CrossReferenceLoader {
                     for (index in 0 until cursor.columnCount) add(cursor.getString(index))
                 }
             }
+            logVerificationStage("release", stageStartedAt)
             return digest.digest().toHex()
         } finally {
             Process.setThreadPriority(previousThreadPriority)
