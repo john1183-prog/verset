@@ -140,6 +140,41 @@ class NavigationGraphStressTest {
             }
             assertEquals(expectedReleaseId, app.db.resourceDao().activeRelease(resourceId)?.releaseId)
 
+            // Compare the production edge query plan with an equivalent explicit
+            // source-node join. Both preserve one row per edge and relationshipId
+            // ordering; this is diagnostic only and does not change verification.
+            val edgeQueryPlans = listOf(
+                "production-IN-subquery" to """
+                    SELECT relationshipId, sourceNodeKey, targetNodeKey,
+                           relationshipType, directionality, provenanceRecordId
+                    FROM relationship_edges
+                    WHERE sourceNodeKey IN (
+                        SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+                    )
+                    ORDER BY relationshipId
+                """.trimIndent(),
+                "candidate-source-join" to """
+                    SELECT e.relationshipId, e.sourceNodeKey, e.targetNodeKey,
+                           e.relationshipType, e.directionality, e.provenanceRecordId
+                    FROM relationship_edges AS e
+                    INNER JOIN resource_nodes AS n ON n.nodeKey = e.sourceNodeKey
+                    WHERE n.resourceReleaseId = ?
+                    ORDER BY e.relationshipId
+                """.trimIndent()
+            )
+            for ((label, sql) in edgeQueryPlans) {
+                app.db.openHelper.readableDatabase
+                    .query("EXPLAIN QUERY PLAN $sql", arrayOf(expectedReleaseId))
+                    .use { cursor ->
+                        while (cursor.moveToNext()) {
+                            Log.i(
+                                "NavigationGraphStressTest",
+                                "Edge query plan ($label): \${cursor.getString(3)}"
+                            )
+                        }
+                    }
+            }
+
             // Re-run the actual full persisted-content and provenance verification
             // while Compose navigation is exercised. This closes the old test gap:
             // the previous stress test explicitly suppressed the expensive scan.
