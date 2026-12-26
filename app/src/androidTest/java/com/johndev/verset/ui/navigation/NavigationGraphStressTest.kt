@@ -140,11 +140,11 @@ class NavigationGraphStressTest {
             }
             assertEquals(expectedReleaseId, app.db.resourceDao().activeRelease(resourceId)?.releaseId)
 
-            // Compare the production edge query plan with an equivalent explicit
-            // source-node join. Both preserve one row per edge and relationshipId
-            // ordering; this is diagnostic only and does not change verification.
+            // Retain the original IN-subquery and explicit join as baselines. The
+            // primary-key candidate is now the production verifier query; the
+            // benchmark below checks exact row and digest parity for all strategies.
             val edgeQueryPlans = listOf(
-                "production-IN-subquery" to """
+                "baseline-IN-subquery" to """
                     SELECT relationshipId, sourceNodeKey, targetNodeKey,
                            relationshipType, directionality, provenanceRecordId
                     FROM relationship_edges
@@ -227,8 +227,8 @@ class NavigationGraphStressTest {
             }
             var expectedEdgeResult: EdgeBenchmarkResult? = null
             val benchmarkOrders = listOf(
-                listOf("production-IN-subquery", "candidate-primary-key-scan", "candidate-source-join"),
-                listOf("candidate-source-join", "candidate-primary-key-scan", "production-IN-subquery")
+                listOf("baseline-IN-subquery", "candidate-primary-key-scan", "candidate-source-join"),
+                listOf("candidate-source-join", "candidate-primary-key-scan", "baseline-IN-subquery")
             )
             for ((round, order) in benchmarkOrders.withIndex()) {
                 for (label in order) {
