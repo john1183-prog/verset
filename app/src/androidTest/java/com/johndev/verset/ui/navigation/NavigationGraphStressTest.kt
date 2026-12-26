@@ -169,7 +169,7 @@ class NavigationGraphStressTest {
                         while (cursor.moveToNext()) {
                             Log.i(
                                 "NavigationGraphStressTest",
-                                "Edge query plan ($label): \${cursor.getString(3)}"
+                                "Edge query plan ($label): ${cursor.getString(3)}"
                             )
                         }
                     }
