@@ -185,6 +185,64 @@ class NavigationGraphStressTest {
                     }
             }
 
+            // Benchmark equivalent edge scans against the same persisted graph.
+            // Hash every selected column in canonical relationshipId order; accept
+            // timing only when row count and content digest are identical.
+            // Reversing order in round two reduces, but cannot eliminate, cache bias.
+            val edgeBenchmarkQueries = edgeQueryPlans.associate { it.first to it.second }
+            data class EdgeBenchmarkResult(val rowCount: Int, val digest: String, val elapsedMs: Long)
+            fun benchmarkEdgeQuery(label: String, sql: String): EdgeBenchmarkResult {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                val lengthPrefix = ByteArray(Int.SIZE_BYTES)
+                fun add(value: String?) {
+                    val bytes = value?.toByteArray(Charsets.UTF_8)
+                    val length = bytes?.size ?: -1
+                    lengthPrefix[0] = (length ushr 24).toByte()
+                    lengthPrefix[1] = (length ushr 16).toByte()
+                    lengthPrefix[2] = (length ushr 8).toByte()
+                    lengthPrefix[3] = length.toByte()
+                    digest.update(lengthPrefix)
+                    if (bytes != null) digest.update(bytes)
+                }
+                var rowCount = 0
+                val startedAt = SystemClock.elapsedRealtime()
+                app.db.openHelper.readableDatabase.query(sql, arrayOf(expectedReleaseId)).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        add("EDGE")
+                        for (column in 0 until cursor.columnCount) add(cursor.getString(column))
+                        rowCount++
+                    }
+                }
+                val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+                val result = EdgeBenchmarkResult(
+                    rowCount = rowCount,
+                    digest = digest.digest().joinToString("") { byte -> "%02x".format(byte) },
+                    elapsedMs = elapsedMs
+                )
+                Log.i(
+                    "NavigationGraphStressTest",
+                    "Edge query benchmark ($label): rows=$rowCount, elapsedMs=$elapsedMs, sha256=" + result.digest + "."
+                )
+                return result
+            }
+            var expectedEdgeResult: EdgeBenchmarkResult? = null
+            val benchmarkOrders = listOf(
+                listOf("production-IN-subquery", "candidate-primary-key-scan", "candidate-source-join"),
+                listOf("candidate-source-join", "candidate-primary-key-scan", "production-IN-subquery")
+            )
+            for ((round, order) in benchmarkOrders.withIndex()) {
+                for (label in order) {
+                    val result = benchmarkEdgeQuery(label, edgeBenchmarkQueries.getValue(label))
+                    if (expectedEdgeResult == null) {
+                        expectedEdgeResult = result
+                    } else {
+                        assertEquals("Every edge query must return the same number of rows", expectedEdgeResult!!.rowCount, result.rowCount)
+                        assertEquals("Every edge query must preserve exact canonical edge content and order", expectedEdgeResult!!.digest, result.digest)
+                    }
+                }
+                Log.i("NavigationGraphStressTest", "Completed equivalent edge-query benchmark round " + (round + 1) + ".")
+            }
+
             // Re-run the actual full persisted-content and provenance verification
             // while Compose navigation is exercised. This closes the old test gap:
             // the previous stress test explicitly suppressed the expensive scan.
