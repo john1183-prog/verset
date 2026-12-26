@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +63,7 @@ import com.johndev.verset.data.CrossReferenceLoadState
 import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.ExploreCrossReferenceView
+import com.johndev.verset.data.ExploreCrossReferenceCursor
 import com.johndev.verset.data.CollectionItemView
 import com.johndev.verset.data.ReadingHistoryEntry
 import com.johndev.verset.repository.BibleRepository
@@ -121,44 +123,45 @@ fun ExploreScreen(
     val bibleLoading by BibleLoadState.isLoading.collectAsState()
     val bibleError by BibleLoadState.errorMessage.collectAsState()
     val uriHandler = LocalUriHandler.current
+    // Retain only the visible page. Cursor history is compact and lets the
+    // user move backward without keeping hundreds of thousands of rows in RAM.
     var crossReferenceRows by remember { mutableStateOf<List<ExploreCrossReferenceView>>(emptyList()) }
-    var crossReferenceOffset by remember { mutableStateOf(0) }
+    // Append cursor checkpoints in amortized O(1) time. Rebuilding the
+    // complete history list on every page made a long Explore session O(pages²).
+    val crossReferencePageStarts = remember {
+        mutableStateListOf<ExploreCrossReferenceCursor?>(null)
+    }
+    var crossReferencePageIndex by remember { mutableStateOf(0) }
     var crossReferenceHasMore by remember { mutableStateOf(false) }
     var crossReferenceLoading by remember { mutableStateOf(false) }
     var crossReferenceError by remember { mutableStateOf<String?>(null) }
 
-    // The optional graph can occupy hundreds of megabytes after installation.
-    // Verify it only when the user enters Explore, never during ordinary app startup.
-    // The process-wide status prevents repeating the expensive digest check on
-    // every recomposition or return to this screen.
-    LaunchedEffect(app) {
-        if (
-            app != null &&
-            crossReferenceStatus.phase == CrossReferencePackPhase.AVAILABLE &&
-            !crossReferenceStatus.hasResolved
-        ) {
-            try {
-                CrossReferenceLoader.refresh(context.applicationContext, app.db)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // refresh() publishes a recoverable FAILED state for the resource card.
-            }
-        }
-    }
-
-    fun loadCrossReferencePage(reset: Boolean) {
+    fun loadCrossReferencePage(
+        cursor: ExploreCrossReferenceCursor?,
+        targetPageIndex: Int,
+        resetHistory: Boolean = false
+    ) {
         if (crossReferenceLoading) return
         scope.launch {
             crossReferenceLoading = true
             crossReferenceError = null
             try {
-                val offset = if (reset) 0 else crossReferenceOffset
-                val page = repository.exploreCrossReferencePage(limit = 51, offset = offset)
-                val visible = page.take(50)
-                crossReferenceRows = if (reset) visible else crossReferenceRows + visible
-                crossReferenceOffset = offset + visible.size
+                val page = repository.exploreCrossReferencePage(limit = 51, after = cursor)
+                crossReferenceRows = page.take(50)
                 crossReferenceHasMore = page.size > 50
+                if (resetHistory) {
+                    crossReferencePageStarts.clear()
+                    crossReferencePageStarts.add(null)
+                    crossReferencePageIndex = 0
+                } else {
+                    if (targetPageIndex > crossReferencePageIndex) {
+                        while (crossReferencePageStarts.size > targetPageIndex) {
+                            crossReferencePageStarts.removeAt(crossReferencePageStarts.lastIndex)
+                        }
+                        crossReferencePageStarts.add(cursor)
+                    }
+                    crossReferencePageIndex = targetPageIndex
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -169,12 +172,23 @@ fun ExploreScreen(
         }
     }
 
+    fun cursorAfter(row: ExploreCrossReferenceView) = ExploreCrossReferenceCursor(
+        sourceBookIndex = row.sourceBookIndex,
+        sourceChapter = row.sourceChapter,
+        sourceVerse = row.sourceVerse,
+        sourceRecordKey = row.sourceRecordKey,
+        targetSortKey = row.targetSortKey,
+        relationshipId = row.relationshipId
+    )
+
     LaunchedEffect(crossReferenceStatus.phase) {
         if (crossReferenceStatus.phase == CrossReferencePackPhase.INSTALLED) {
-            loadCrossReferencePage(reset = true)
+            loadCrossReferencePage(cursor = null, targetPageIndex = 0, resetHistory = true)
         } else {
             crossReferenceRows = emptyList()
-            crossReferenceOffset = 0
+            crossReferencePageStarts.clear()
+            crossReferencePageStarts.add(null)
+            crossReferencePageIndex = 0
             crossReferenceHasMore = false
         }
     }
@@ -421,19 +435,57 @@ fun ExploreScreen(
             crossReferenceError?.let { message ->
                 item {
                     Text(message, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { loadCrossReferencePage(reset = crossReferenceRows.isEmpty()) }) {
-                        Text("Retry")
-                    }
+                    TextButton(
+                        onClick = {
+                            loadCrossReferencePage(
+                                cursor = crossReferencePageStarts.getOrNull(crossReferencePageIndex),
+                                targetPageIndex = crossReferencePageIndex
+                            )
+                        }
+                    ) { Text("Retry") }
                 }
             }
             if (crossReferenceLoading) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
-            } else if (crossReferenceHasMore) {
+            } else if (crossReferencePageIndex > 0 || crossReferenceHasMore) {
                 item {
-                    OutlinedButton(
-                        onClick = { loadCrossReferencePage(reset = false) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                    ) { Text("Load more connections") }
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (crossReferencePageIndex > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    val previousIndex = crossReferencePageIndex - 1
+                                    loadCrossReferencePage(
+                                        cursor = crossReferencePageStarts[previousIndex],
+                                        targetPageIndex = previousIndex
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Previous") }
+                        }
+                        Text(
+                            "Page ${crossReferencePageIndex + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (crossReferenceHasMore) {
+                            OutlinedButton(
+                                onClick = {
+                                    val last = crossReferenceRows.lastOrNull()
+                                    if (last != null) {
+                                        loadCrossReferencePage(
+                                            cursor = cursorAfter(last),
+                                            targetPageIndex = crossReferencePageIndex + 1
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Next") }
+                        }
+                    }
                 }
             }
         }
@@ -680,7 +732,8 @@ fun ScriptureSearchScreen(
     onOpenVerse: (bookIndex: Int, chapter: Int, verse: Int?) -> Unit
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<com.johndev.verset.data.Verse>()) }
+    val results = remember { mutableStateListOf<com.johndev.verset.data.Verse>() }
+    val resultIds = remember { hashSetOf<Long>() }
     var totalCount by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -701,7 +754,8 @@ fun ScriptureSearchScreen(
         searchGeneration = generation
         val normalized = query.trim()
         if (normalized.length < 2) {
-            results = emptyList()
+            results.clear()
+            resultIds.clear()
             totalCount = 0
             loading = false
             loadingMore = false
@@ -710,7 +764,8 @@ fun ScriptureSearchScreen(
             return@LaunchedEffect
         }
 
-        results = emptyList()
+        results.clear()
+        resultIds.clear()
         totalCount = 0
         loading = true
         loadingMore = false
@@ -720,13 +775,15 @@ fun ScriptureSearchScreen(
         try {
             val result = repository.searchVerses(normalized, limit = 100, offset = 0)
             if (generation != searchGeneration) return@LaunchedEffect
-            results = result.verses
+            results.addAll(result.verses)
+            resultIds.addAll(result.verses.map { it.id })
             totalCount = result.totalCount
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             if (generation == searchGeneration) {
-                results = emptyList()
+                results.clear()
+                resultIds.clear()
                 totalCount = 0
                 error = failure.message ?: "Search failed."
             }
@@ -824,7 +881,9 @@ fun ScriptureSearchScreen(
                                                     totalCount = results.size
                                                     loadMoreError = "No additional results are available."
                                                 } else {
-                                                    results = (results + page.verses).distinctBy { it.id }
+                                                    page.verses.forEach { verse ->
+                                                        if (resultIds.add(verse.id)) results.add(verse)
+                                                    }
                                                     totalCount = page.totalCount
                                                 }
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {

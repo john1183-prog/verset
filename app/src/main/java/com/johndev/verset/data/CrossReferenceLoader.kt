@@ -1,10 +1,18 @@
 package com.johndev.verset.data
 
+import com.johndev.verset.BuildConfig
+
 import android.content.Context
+import android.os.Debug
+import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +32,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 
 /**
@@ -164,6 +173,7 @@ object CrossReferenceLoader {
 
     private val installMutex = Mutex()
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshScheduled = AtomicBoolean(false)
     private val targetReferencePattern = Regex("""^(.+?)\s+(\d+):(.+)$""")
     private val verseRangePattern = Regex("""^(\d+)(?:-(\d+))?$""")
 
@@ -246,6 +256,52 @@ object CrossReferenceLoader {
         }
     }
 
+    /**
+     * Runs optional-pack verification independently of a screen's lifecycle.
+     * Dismissing Reader or navigating away from Explore must not cancel a
+     * multi-minute integrity scan and force the next screen to start over.
+     * Concurrent screen requests are coalesced into one process-scoped job.
+     */
+    fun refreshInBackground(
+        context: Context,
+        db: AppDatabase,
+        delayMillis: Long = 0L
+    ) {
+        require(delayMillis >= 0L) { "The verification delay cannot be negative." }
+        val status = CrossReferenceLoadState.status.value
+        if (status.phase != CrossReferencePackPhase.AVAILABLE || status.hasResolved) return
+        if (!refreshScheduled.compareAndSet(false, true)) return
+
+        // Publish the busy state before queueing or delaying the job. Otherwise
+        // Explore can briefly offer installation while verification already owns
+        // the process-wide refresh slot.
+        CrossReferenceLoadState.verifying(
+            if (delayMillis > 0L) {
+                "Integrity verification is scheduled in the background."
+            } else {
+                "Verifying the installed offline resource."
+            }
+        )
+
+        val appContext = context.applicationContext
+        applicationScope.launch {
+            try {
+                if (delayMillis > 0L) delay(delayMillis)
+                refresh(appContext, db)
+            } catch (cancelled: CancellationException) {
+                CrossReferenceLoadState.available(
+                    "Verification was interrupted. It will be retried on the next app start.",
+                    hasResolved = false
+                )
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Background cross-reference verification failed", error)
+            } finally {
+                refreshScheduled.set(false)
+            }
+        }
+    }
+
     suspend fun install(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
         installMutex.withLock {
             val manifest = readManifest(context)
@@ -317,8 +373,7 @@ object CrossReferenceLoader {
             try {
                 val manifest = readManifest(context)
                 val resourceId = manifest.getString("resourceId")
-                db.withTransaction {
-                    db.resourceDao().deactivateReleases(resourceId)
+                db.withTransaction {                    db.resourceDao().deactivateReleases(resourceId)
                     val releases = db.resourceDao().releasesByResource(resourceId)
                     for (release in releases) {
                         db.resourceDao().deleteRelease(release.releaseId)
@@ -420,16 +475,29 @@ object CrossReferenceLoader {
                 "The cross-reference book map must contain all 66 KJV books."
             }
 
-            val anchorRows = db.resourceGraphDao().passageAnchorsForEdition(KJV_EDITION)
-            val anchorIds = HashMap<Triple<Int, Int, Int>, Long>(anchorRows.size)
-            for (anchor in anchorRows) {
-                val chapter = anchor.chapterLabel.toIntOrNull()
-                    ?: error("Invalid chapter label in a KJV passage anchor.")
-                val verse = anchor.startVerseLabel.toIntOrNull()
-                    ?: error("Invalid verse label in a KJV passage anchor.")
-                val key = Triple(anchor.bookOrder, chapter, verse)
-                require(anchorIds.put(key, anchor.id) == null) {
-                    "Duplicate KJV passage anchor: $key"
+            // Stream anchors straight into the packed lookup map. Room's List-returning
+            // projection created 31k temporary DTOs that lived alongside this map.
+            // Size for the final 31,102 entries at a 0.75 load factor. This avoids
+            // allocating a second bucket table and rehashing halfway through import.
+            val anchorIds = HashMap<Long, Long>(41_500)
+            db.openHelper.readableDatabase.query(
+                """
+                SELECT id, bookOrder, chapterLabel, startVerseLabel
+                FROM passage_anchors
+                WHERE editionId = ?
+                """.trimIndent(),
+                arrayOf(KJV_EDITION)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val bookOrder = cursor.getInt(1)
+                    val chapter = cursor.getString(2).toIntOrNull()
+                        ?: error("Invalid chapter label in a KJV passage anchor.")
+                    val verse = cursor.getString(3).toIntOrNull()
+                        ?: error("Invalid verse label in a KJV passage anchor.")
+                    val key = passageAnchorKey(bookOrder, chapter, verse)
+                    require(anchorIds.put(key, cursor.getLong(0)) == null) {
+                        "Duplicate KJV passage anchor: $key"
+                    }
                 }
             }
             require(anchorIds.size == 31_102) {
@@ -496,10 +564,20 @@ object CrossReferenceLoader {
             }
 
             CrossReferenceLoadState.installing(0, expectedRows)
-            val seenSourceRows = HashSet<String>(expectedUniqueRows)
-            val seenSourceVerses = HashSet<Triple<Int, Int, Int>>(expectedSourceVerses)
-            val seenTargetGroups = HashSet<String>(expectedTargetGroups)
+            // The pinned source has one exact duplicate, adjacent to its first occurrence.
+            // The manifest's raw/unique/duplicate counts below fail closed if a future
+            // payload introduces non-adjacent duplicates; no global line set is needed.
+            var previousSourceRow: String? = null
+            // Match the final cardinality without a mid-import resize at the default load factor.
+            val seenSourceVerses = HashSet<Long>(41_500)
+            // Source rows are processed serially. Reuse this set rather than allocating
+            // roughly 63k short-lived HashSet instances during a full pack import.
+            val seenTargetsInRow = HashSet<String>()
             val nodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
+            val targetNodeBatch = ArrayList<ResourceNodeEntity>(BATCH_SIZE + 64)
+            // Keep only the current write batch in memory. The database's unique
+            // indexes deduplicate target nodes already committed by earlier batches.
+            val pendingTargetNodeKeys = HashSet<String>(BATCH_SIZE + 64)
             val edgeBatch = ArrayList<RelationshipEdgeEntity>(BATCH_SIZE + 64)
 
             var processedRows = 0
@@ -509,16 +587,21 @@ object CrossReferenceLoader {
             var duplicateTargetGroups = 0
 
             suspend fun flushBatch() {
-                if (nodeBatch.isEmpty() && edgeBatch.isEmpty()) return
+                if (nodeBatch.isEmpty() && targetNodeBatch.isEmpty() && edgeBatch.isEmpty()) return
                 db.withTransaction {
                     if (nodeBatch.isNotEmpty()) {
                         db.resourceGraphDao().insertNodes(nodeBatch.toList())
+                    }
+                    if (targetNodeBatch.isNotEmpty()) {
+                        db.resourceGraphDao().insertNodesIgnoringDuplicates(targetNodeBatch.toList())
                     }
                     if (edgeBatch.isNotEmpty()) {
                         db.resourceGraphDao().insertEdges(edgeBatch.toList())
                     }
                 }
                 nodeBatch.clear()
+                targetNodeBatch.clear()
+                pendingTargetNodeKeys.clear()
                 edgeBatch.clear()
             }
 
@@ -531,29 +614,39 @@ object CrossReferenceLoader {
                 while (true) {
                     val line = reader.readLine() ?: break
                     lineNumber++
-                    val fields = line.split('\t')
-                    require(fields.size == 5) {
+                    // Scan the five TSV fields directly. split() allocates a list
+                    // and its backing storage for every one of the 63k source rows.
+                    val firstTab = line.indexOf('\t')
+                    val secondTab = line.indexOf('\t', firstTab + 1)
+                    val thirdTab = line.indexOf('\t', secondTab + 1)
+                    val fourthTab = line.indexOf('\t', thirdTab + 1)
+                    require(
+                        firstTab > 0 && secondTab > firstTab + 1 &&
+                            thirdTab > secondTab + 1 && fourthTab > thirdTab &&
+                            line.indexOf('\t', fourthTab + 1) == -1
+                    ) {
                         "Cross-reference record $lineNumber has an invalid field count."
                     }
-                    val abbreviation = fields[0]
-                    val chapter = fields[1].toIntOrNull()
+                    val abbreviation = line.substring(0, firstTab)
+                    val chapter = line.substring(firstTab + 1, secondTab).toIntOrNull()
                         ?: error("Invalid source chapter on cross-reference record $lineNumber.")
-                    val verse = fields[2].toIntOrNull()
+                    val verse = line.substring(secondTab + 1, thirdTab).toIntOrNull()
                         ?: error("Invalid source verse on cross-reference record $lineNumber.")
-                    val anchorPhrase = fields[3].trim()
-                    val references = fields[4]
+                    val anchorPhrase = line.substring(thirdTab + 1, fourthTab).trim()
+                    val references = line.substring(fourthTab + 1)
                     require(anchorPhrase.isNotEmpty() && references.isNotBlank()) {
                         "Empty phrase or target list on cross-reference record $lineNumber."
                     }
 
                     val sourceBookOrder = bookIndexByAbbreviation[abbreviation]
                         ?: error("Unknown source book abbreviation on record $lineNumber.")
-                    val sourcePassage = Triple(sourceBookOrder, chapter, verse)
-                    val sourceAnchorId = anchorIds[sourcePassage]
-                        ?: error("Source passage does not exist in the bundled KJV: $sourcePassage")
-                    seenSourceVerses.add(sourcePassage)
+                    val sourcePassageKey = passageAnchorKey(sourceBookOrder, chapter, verse)
+                    val sourceAnchorId = anchorIds[sourcePassageKey]
+                        ?: error("Source passage does not exist in the bundled KJV: $abbreviation $chapter:$verse")
+                    seenSourceVerses.add(sourceAnchorId)
 
-                    if (seenSourceRows.add(line)) {
+                    if (line != previousSourceRow) {
+                        previousSourceRow = line
                         uniqueRows++
                         val sourceNodeKey = "$releaseId:source:$lineNumber"
                         nodeBatch += ResourceNodeEntity(
@@ -565,9 +658,15 @@ object CrossReferenceLoader {
                             passageAnchorId = sourceAnchorId
                         )
 
-                        val seenTargetsInRow = HashSet<String>()
-                        val targetGroups = references.split('|')
-                        for ((targetIndex, rawTarget) in targetGroups.withIndex()) {
+                        seenTargetsInRow.clear()
+                        // Walk target delimiters in place instead of allocating a
+                        // list and its backing array for every source record.
+                        var targetStart = 0
+                        var targetIndex = 0
+                        while (true) {
+                            val separator = references.indexOf('|', targetStart)
+                            val targetEnd = if (separator < 0) references.length else separator
+                            val rawTarget = references.substring(targetStart, targetEnd)
                             val parsed = parseTargetReference(
                                 rawTarget,
                                 bookIndexByAbbreviation,
@@ -578,11 +677,11 @@ object CrossReferenceLoader {
                                 "$targetBookKey:${parsed.chapter}:${parsed.normalizedVerseSpec}"
                             val targetNodeKey = "$releaseId:target:$canonicalTargetKey"
                             val targetAnchorId = anchorIds[
-                                Triple(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
+                                passageAnchorKey(parsed.bookOrder, parsed.chapter, parsed.firstVerse)
                             ] ?: error("Target passage does not exist in the bundled KJV: $rawTarget")
 
-                            if (seenTargetGroups.add(canonicalTargetKey)) {
-                                nodeBatch += ResourceNodeEntity(
+                            if (pendingTargetNodeKeys.add(targetNodeKey)) {
+                                targetNodeBatch += ResourceNodeEntity(
                                     nodeKey = targetNodeKey,
                                     resourceReleaseId = releaseId,
                                     nodeType = "passage_reference",
@@ -592,26 +691,32 @@ object CrossReferenceLoader {
                                 )
                             }
 
-                            if (!seenTargetsInRow.add(canonicalTargetKey)) {
+                            if (seenTargetsInRow.add(canonicalTargetKey)) {
+                                edgeBatch += RelationshipEdgeEntity(
+                                    relationshipId = "$releaseId:edge:$lineNumber:$targetIndex",
+                                    sourceNodeKey = sourceNodeKey,
+                                    targetNodeKey = targetNodeKey,
+                                    relationshipType = "cross_reference",
+                                    directionality = "directed",
+                                    provenanceRecordId = provenanceRecordId
+                                )
+                                edgeCount++
+                                expandedVerseCount += parsed.expandedVerseCount
+                            } else {
                                 duplicateTargetGroups++
-                                continue
                             }
 
-                            edgeBatch += RelationshipEdgeEntity(
-                                relationshipId = "$releaseId:edge:$lineNumber:$targetIndex",
-                                sourceNodeKey = sourceNodeKey,
-                                targetNodeKey = targetNodeKey,
-                                relationshipType = "cross_reference",
-                                directionality = "directed",
-                                provenanceRecordId = provenanceRecordId
-                            )
-                            edgeCount++
-                            expandedVerseCount += parsed.expandedVerseCount
+                            if (separator < 0) break
+                            targetStart = separator + 1
+                            targetIndex++
                         }
                     }
 
                     processedRows++
-                    if (nodeBatch.size >= BATCH_SIZE || edgeBatch.size >= BATCH_SIZE) {
+                    if (nodeBatch.size >= BATCH_SIZE ||
+                        targetNodeBatch.size >= BATCH_SIZE ||
+                        edgeBatch.size >= BATCH_SIZE
+                    ) {
                         flushBatch()
                     }
                     if (processedRows % 250 == 0) {
@@ -630,8 +735,10 @@ object CrossReferenceLoader {
             require(seenSourceVerses.size == expectedSourceVerses) {
                 "Unexpected source passage coverage: ${seenSourceVerses.size}."
             }
-            require(seenTargetGroups.size == expectedTargetGroups) {
-                "Expected $expectedTargetGroups target groups, found ${seenTargetGroups.size}."
+            val graphDao = db.resourceGraphDao()
+            val actualTargetNodeCount = graphDao.targetNodeCountForRelease(releaseId)
+            require(actualTargetNodeCount == expectedTargetGroups) {
+                "Expected $expectedTargetGroups target groups, stored $actualTargetNodeCount."
             }
             require(edgeCount == expectedEdges) {
                 "Expected $expectedEdges cross-reference edges, imported $edgeCount."
@@ -639,14 +746,12 @@ object CrossReferenceLoader {
             require(expandedVerseCount == expectedExpandedVerses) {
                 "Unexpected expanded target reference count: $expandedVerseCount."
             }
-            require(processedRows - uniqueRows == expectedDuplicateRows) {
-                "Unexpected duplicate source row count."
+            require(processedRows - uniqueRows == expectedDuplicateRows) {                "Unexpected duplicate source row count."
             }
             require(duplicateTargetGroups == expectedDuplicateTargets) {
                 "Unexpected duplicate target group count: $duplicateTargetGroups."
             }
 
-            val graphDao = db.resourceGraphDao()
             val actualNodeCount = graphDao.nodeCountForRelease(releaseId)
             val actualEdgeCount = graphDao.edgeCountForRelease(releaseId)
             val invalidEdges = graphDao.invalidEdgeCountForRelease(releaseId)
@@ -741,128 +846,185 @@ object CrossReferenceLoader {
      * and foreign keys cannot detect valid-looking edits to labels or edge targets.
      * Stable ordering and length-prefixed nullable fields make the digest unambiguous.
      */
-    private fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
-        val digest = MessageDigest.getInstance("SHA-256")
-        fun add(value: String?) {
-            val bytes = value?.toByteArray(Charsets.UTF_8)
-            val length = bytes?.size ?: -1
-            digest.update(
-                byteArrayOf(
-                    (length ushr 24).toByte(),
-                    (length ushr 16).toByte(),
-                    (length ushr 8).toByte(),
-                    length.toByte()
+    private suspend fun graphContentSha256ForRelease(db: AppDatabase, releaseId: String): String? {
+        val coroutineContext = currentCoroutineContext()
+        coroutineContext.ensureActive()
+        // This synchronous cursor scan can run for tens of seconds on the full
+        // graph. Lower only the current worker's priority and always restore it:
+        // Dispatchers.IO reuses threads, so leaking priority would hurt unrelated work.
+        val threadId = Process.myTid()
+        val previousThreadPriority = Process.getThreadPriority(threadId)
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            val digest = MessageDigest.getInstance("SHA-256")
+            // Reuse the four-byte length prefix for every field. The previous
+            // implementation allocated a new ByteArray for every value, producing
+            // millions of tiny allocations while fingerprinting the full graph.
+            val lengthPrefix = ByteArray(Int.SIZE_BYTES)
+            fun add(value: String?) {
+                val bytes = value?.toByteArray(Charsets.UTF_8)
+                val length = bytes?.size ?: -1
+                lengthPrefix[0] = (length ushr 24).toByte()
+                lengthPrefix[1] = (length ushr 16).toByte()
+                lengthPrefix[2] = (length ushr 8).toByte()
+                lengthPrefix[3] = length.toByte()
+                digest.update(lengthPrefix)
+                if (bytes != null) digest.update(bytes)
+            }
+            // Debug-only checkpoints isolate which SQLite cursor scan accounts for
+            // transient native-heap/PSS growth. Release builds pay no sampling cost.
+            fun logVerificationStage(stage: String, startedAt: Long) {
+                if (!BuildConfig.DEBUG) return
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                Log.i(
+                    TAG,
+                    "Graph verification stage=$stage, " +
+                        "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}, " +
+                        "processPss=${memoryInfo.totalPss}KiB, " +
+                        "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B."
                 )
+            }
+
+            var stageStartedAt = SystemClock.elapsedRealtime()
+            val nodeCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
+                       CAST(passageAnchorId AS TEXT)
+                FROM resource_nodes
+                WHERE resourceReleaseId = ?
+                ORDER BY nodeKey
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            if (bytes != null) digest.update(bytes)
-        }
-
-        val nodeCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT nodeKey, resourceReleaseId, nodeType, sourceKey, displayLabel,
-                   CAST(passageAnchorId AS TEXT)
-            FROM resource_nodes
-            WHERE resourceReleaseId = ?
-            ORDER BY nodeKey
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        nodeCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("NODE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            nodeCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("NODE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
+            logVerificationStage("nodes", stageStartedAt)
 
-        val edgeCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT relationshipId, sourceNodeKey, targetNodeKey,
-                   relationshipType, directionality, provenanceRecordId
-            FROM relationship_edges
-            WHERE sourceNodeKey IN (
-                SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+            stageStartedAt = SystemClock.elapsedRealtime()
+            // Walk the edge primary-key index in canonical relationshipId order.
+            // The source-node membership probe is a primary-key lookup. This avoids
+            // materializing a temporary ORDER BY B-tree for the 300k-edge graph.
+            // The benchmarked query preserves the exact canonical digest sequence.
+            val edgeCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT e.relationshipId, e.sourceNodeKey, e.targetNodeKey,
+                       e.relationshipType, e.directionality, e.provenanceRecordId
+                FROM relationship_edges AS e
+                    INDEXED BY sqlite_autoindex_relationship_edges_1
+                WHERE EXISTS (
+                    SELECT 1 FROM resource_nodes AS n
+                    WHERE n.nodeKey = e.sourceNodeKey AND n.resourceReleaseId = ?
+                )
+                ORDER BY e.relationshipId
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            ORDER BY relationshipId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        edgeCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("EDGE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            edgeCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("EDGE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
+            logVerificationStage("edges", stageStartedAt)
 
-        // Provenance is part of the relationship's meaning. Protect the source
-        // record, derivation notes, limitations, attribution and licence metadata
-        // with the same fingerprint as the graph edges that depend on them.
-        val provenanceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT provenanceRecordId, sourceId, resourceReleaseId, sourceRecordLocator,
-                   provenanceClass, derivationMethod, derivationVersion, limitations
-            FROM provenance_records
-            WHERE resourceReleaseId = ?
-            ORDER BY provenanceRecordId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        provenanceCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("PROVENANCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
-            }
-        }
-
-        val sourceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
-            FROM provenance_sources
-            WHERE sourceId IN (
-                SELECT sourceId FROM provenance_records WHERE resourceReleaseId = ?
+            // Provenance is part of the relationship's meaning.
+            stageStartedAt = SystemClock.elapsedRealtime()
+            // Protect the source record, derivation notes, limitations, attribution and licence metadata
+            // with the same fingerprint as the graph edges that depend on them.
+            val provenanceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT provenanceRecordId, sourceId, resourceReleaseId, sourceRecordLocator,
+                       provenanceClass, derivationMethod, derivationVersion, limitations
+                FROM provenance_records
+                WHERE resourceReleaseId = ?
+                ORDER BY provenanceRecordId
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            ORDER BY sourceId
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        sourceCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("SOURCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            provenanceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("PROVENANCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
+            logVerificationStage("provenance-records", stageStartedAt)
 
-        val resourceCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
-            FROM resources
-            WHERE resourceId = (
-                SELECT resourceId FROM resource_releases WHERE releaseId = ?
+            stageStartedAt = SystemClock.elapsedRealtime()
+            val sourceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT sourceId, sourceKey, name, publisher, sourceUrl, licenseId, attribution
+                FROM provenance_sources
+                WHERE sourceId IN (
+                    SELECT sourceId FROM provenance_records WHERE resourceReleaseId = ?
+                )
+                ORDER BY sourceId
+                """.trimIndent(),
+                arrayOf(releaseId)
             )
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        resourceCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("RESOURCE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            sourceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("SOURCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
-        }
+            logVerificationStage("provenance-sources", stageStartedAt)
 
-        val releaseCursor = db.openHelper.readableDatabase.query(
-            """
-            SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
-            FROM resource_releases
-            WHERE releaseId = ?
-            """.trimIndent(),
-            arrayOf(releaseId)
-        )
-        releaseCursor.use { cursor ->
-            while (cursor.moveToNext()) {
-                add("RELEASE")
-                for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+            stageStartedAt = SystemClock.elapsedRealtime()
+            val resourceCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT resourceId, resourceType, name, sourceUrl, licenseId, licenseUrl, attribution
+                FROM resources
+                WHERE resourceId = (
+                    SELECT resourceId FROM resource_releases WHERE releaseId = ?
+                )
+                """.trimIndent(),
+                arrayOf(releaseId)
+            )
+            resourceCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("RESOURCE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
             }
+            logVerificationStage("resource", stageStartedAt)
+
+            stageStartedAt = SystemClock.elapsedRealtime()
+            val releaseCursor = db.openHelper.readableDatabase.query(
+                """
+                SELECT releaseId, resourceId, version, sourceRevision, payloadSha256
+                FROM resource_releases
+                WHERE releaseId = ?
+                """.trimIndent(),
+                arrayOf(releaseId)
+            )
+            releaseCursor.use { cursor ->
+                var rowsChecked = 0
+                while (cursor.moveToNext()) {
+                    if ((rowsChecked++ and 0xff) == 0) coroutineContext.ensureActive()
+                    add("RELEASE")
+                    for (index in 0 until cursor.columnCount) add(cursor.getString(index))
+                }
+            }
+            logVerificationStage("release", stageStartedAt)
+            return digest.digest().toHex()
+        } finally {
+            Process.setThreadPriority(previousThreadPriority)
         }
-        return digest.digest().toHex()
     }
 
     private suspend fun downloadPayload(context: Context, source: JSONObject): File {
@@ -941,10 +1103,19 @@ object CrossReferenceLoader {
         return VerifiedPayload(actualSha256, expectedBytes)
     }
 
+    /** Packs a canonical (book, chapter, verse) tuple without allocating Triple keys. */
+    private fun passageAnchorKey(bookOrder: Int, chapter: Int, verse: Int): Long {
+        require(bookOrder in 0..0xffff && chapter in 0..0xffff && verse in 0..0xffff) {
+            "Passage coordinates exceed the packed anchor-key range."
+        }
+        return (bookOrder.toLong() shl 32) or
+            (chapter.toLong() shl 16) or verse.toLong()
+    }
+
     private fun parseTargetReference(
         reference: String,
         bookIndexByAbbreviation: Map<String, Int>,
-        anchorIds: Map<Triple<Int, Int, Int>, Long>
+        anchorIds: Map<Long, Long>
     ): ParsedTargetReference {
         val match = targetReferencePattern.matchEntire(reference.trim())
             ?: error("Malformed target reference: $reference")
@@ -969,7 +1140,7 @@ object CrossReferenceLoader {
             }
             if (firstVerse == null) firstVerse = start
             for (verse in start..end) {
-                require(anchorIds.containsKey(Triple(bookOrder, chapter, verse))) {
+                require(anchorIds.containsKey(passageAnchorKey(bookOrder, chapter, verse))) {
                     "Target verse does not exist in the bundled KJV: $reference"
                 }
             }

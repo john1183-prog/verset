@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.johndev.verset.VersetApp
+import com.johndev.verset.repository.BibleRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -81,6 +82,12 @@ class CrossReferencePackTest {
             BibleLoadState.isLoading.first { isLoading -> !isLoading }
         }
         assertEquals(null, BibleLoadState.errorMessage.value)
+        // Let the automatic process-start verification settle before this test
+        // installs a fixture. Otherwise the startup job and fixture import can
+        // contend for the same install mutex and make the scheduling assertion racy.
+        withTimeout(180_000) {
+            CrossReferenceLoadState.status.first { status -> status.hasResolved }
+        }
 
         val payloadFile = File(context.cacheDir, "crossreferences-instrumentation-fixture.tsv")
         testContext.assets.open("kjv_crossreferences.tsv").use { input ->
@@ -213,6 +220,81 @@ class CrossReferencePackTest {
                 Log.i("CrossReferencePackTest", "SQLite dbstat unavailable: ${unsupported.message}")
             }
 
+            // Simulate removal of single-column indexes whose leftmost key is
+            // already covered by a surviving composite index. Restore them even
+            // if a planner assertion fails; this is diagnostic, not a migration.
+            val diagnosticDatabase = app.db.openHelper.writableDatabase
+            val redundantIndexCandidates = listOf(
+                "index_resource_releases_resourceId" to
+                    "CREATE INDEX index_resource_releases_resourceId ON resource_releases(resourceId)",
+                "index_text_units_resourceReleaseId" to
+                    "CREATE INDEX index_text_units_resourceReleaseId ON text_units(resourceReleaseId)",
+                "index_surface_terms_resourceReleaseId" to
+                    "CREATE INDEX index_surface_terms_resourceReleaseId ON surface_terms(resourceReleaseId)",
+                "index_resource_nodes_resourceReleaseId" to
+                    "CREATE INDEX index_resource_nodes_resourceReleaseId ON resource_nodes(resourceReleaseId)"
+            )
+            val candidateStorage = mutableMapOf<String, Long>()
+            try {
+                diagnosticDatabase.query(
+                    "SELECT name, SUM(pgsize) AS bytes FROM dbstat WHERE name IN (" +
+                        redundantIndexCandidates.joinToString(",") { "?" } + ") GROUP BY name",
+                    redundantIndexCandidates.map { it.first }.toTypedArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) candidateStorage[cursor.getString(0)] = cursor.getLong(1)
+                }
+            } catch (unsupported: Exception) {
+                Log.i("CrossReferencePackTest", "Candidate index dbstat unavailable: ${unsupported.message}")
+            }
+            val existingCandidateNames = diagnosticDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type = ? AND name IN (" +
+                    redundantIndexCandidates.joinToString(",") { "?" } + ")",
+                arrayOf("index", *redundantIndexCandidates.map { it.first }.toTypedArray())
+            ).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            val droppedCandidates = mutableListOf<Pair<String, String>>()
+            try {
+                redundantIndexCandidates.filter { it.first in existingCandidateNames }.forEach { candidate ->
+                    diagnosticDatabase.execSQL("DROP INDEX ${candidate.first}")
+                    droppedCandidates += candidate
+                }
+                val candidatePlans = listOf(
+                    "resource_releases" to
+                        "EXPLAIN QUERY PLAN SELECT releaseId FROM resource_releases WHERE resourceId = ?",
+                    "text_units" to
+                        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM text_units WHERE resourceReleaseId = ?",
+                    "surface_terms" to
+                        "EXPLAIN QUERY PLAN SELECT token FROM surface_terms WHERE resourceReleaseId = ? LIMIT 1",
+                    "resource_nodes" to
+                        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = ?"
+                )
+                candidatePlans.forEach { (table, sql) ->
+                    val plan = diagnosticDatabase.query(sql, arrayOf(releaseId)).use { cursor ->
+                        buildList { while (cursor.moveToNext()) add(cursor.getString(3)) }
+                    }
+                    assertTrue(
+                        "Removing the candidate must not force a full scan of $table: ${plan.joinToString()}",
+                        plan.none { it.contains("SCAN $table", ignoreCase = true) }
+                    )
+                    assertTrue(
+                        "A surviving index must serve the $table lookup: ${plan.joinToString()}",
+                        plan.any { it.contains("USING", ignoreCase = true) }
+                    )
+                    Log.i("CrossReferencePackTest", "Without candidate, $table plan: ${plan.joinToString(" | ")}")
+                }
+                assertEquals(139_241, graphDao.nodeCountForRelease(releaseId))
+                assertEquals(305_891, graphDao.edgeCountForRelease(releaseId))
+                assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
+                Log.i(
+                    "CrossReferencePackTest",
+                    "Candidate single-column index storage bytes: ${candidateStorage.entries.joinToString { it.key + "=" + it.value }}"
+                )
+            } finally {
+                droppedCandidates.forEach { (_, createSql) -> diagnosticDatabase.execSQL(createSql) }
+            }
+
+
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
@@ -221,6 +303,30 @@ class CrossReferencePackTest {
                 "Adjacent Explore pages must not repeat relationship identities",
                 (firstExplorePage.take(50).map { it.relationshipId }.toSet()
                     intersect secondExplorePage.take(50).map { it.relationshipId }.toSet()).isEmpty()
+            )
+
+            // Production keyset pagination must preserve exact ordered identities
+            // and page boundaries relative to the OFFSET baseline.
+            val keysetFirstPage = BibleRepository(app.db).exploreCrossReferencePage(limit = 51)
+            assertEquals(
+                "First keyset page must match the OFFSET baseline",
+                firstExplorePage.map { it.relationshipId },
+                keysetFirstPage.map { it.relationshipId }
+            )
+            val firstPageCursor = firstExplorePage[49]
+            val keysetSecondPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = firstPageCursor.sourceBookIndex,
+                afterChapter = firstPageCursor.sourceChapter,
+                afterVerse = firstPageCursor.sourceVerse,
+                afterSourceKey = firstPageCursor.sourceRecordKey,
+                afterTargetKey = firstPageCursor.targetSortKey,
+                afterRelationshipId = firstPageCursor.relationshipId
+            )
+            assertEquals(
+                "Second keyset page must match the OFFSET baseline",
+                secondExplorePage.map { it.relationshipId },
+                keysetSecondPage.map { it.relationshipId }
             )
 
             // Measure the current OFFSET query at increasing depths. Keep this diagnostic
@@ -412,6 +518,30 @@ class CrossReferencePackTest {
             assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
             assertEquals(51, warmKeysetIds.size)
 
+            // Exercise the actual Room DAO query at the same deep cursor, not
+            // only the equivalent raw SQLite diagnostic statement.
+            val productionKeysetStartedAt = SystemClock.elapsedRealtime()
+            val productionKeysetPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = cursorTuple[0] as Int,
+                afterChapter = cursorTuple[1] as Int,
+                afterVerse = cursorTuple[2] as Int,
+                afterSourceKey = cursorTuple[3] as String,
+                afterTargetKey = cursorTuple[4] as String,
+                afterRelationshipId = cursorTuple[5] as String
+            )
+            val productionKeysetElapsedMs = SystemClock.elapsedRealtime() - productionKeysetStartedAt
+            assertEquals(
+                "Production DAO keyset page must match the stable OFFSET page",
+                warmOffsetIds,
+                productionKeysetPage.map { it.relationshipId }
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Production Room keyset deep page matched ${productionKeysetPage.size} IDs; " +
+                    "elapsed=${productionKeysetElapsedMs}ms."
+            )
+
             val offsetTimings = mutableListOf<Long>()
             val keysetTimings = mutableListOf<Long>()
             var stableNextOffsetIds = emptyList<String>()
@@ -451,6 +581,99 @@ class CrossReferencePackTest {
                     "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
                     "all five ordered identity comparisons passed."
             )
+            // Prototype a compact ordinal sidecar without changing the production schema.
+            // One ordered INSERT assigns dense integer ordinals once; page reads can then
+            // seek by ordinal and join only the requested 51 edge records.
+            // SQLite TEMP tables belong to one connection. Room's pooled database can
+            // otherwise execute the follow-up page query on a different connection.
+            // Pin this test-only prototype to one connection for its entire lifetime.
+            database.beginTransaction()
+            try {
+            val tempPagesBefore = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            database.execSQL("DROP TABLE IF EXISTS temp.explore_order_probe")
+            database.execSQL(
+                "CREATE TEMP TABLE explore_order_probe (" +
+                    "ordinal INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                    "relationshipId TEXT NOT NULL UNIQUE)"
+            )
+            val ordinalBuildStartedAt = SystemClock.elapsedRealtime()
+            database.execSQL(
+                "INSERT INTO temp.explore_order_probe(relationshipId) " +
+                    "SELECT edge.relationshipId FROM $fromAndWhere $stableOrder"
+            )
+            val ordinalBuildElapsedMs = SystemClock.elapsedRealtime() - ordinalBuildStartedAt
+            val tempPagesAfter = database.query("PRAGMA temp.page_count", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            val tempPageSize = database.query("PRAGMA temp.page_size", emptyArray()).use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            val indexedPageSql = exploreSql.substringBefore("FROM relationship_edges edge") + """
+                FROM temp.explore_order_probe orderIndex
+                INNER JOIN relationship_edges edge ON edge.relationshipId = orderIndex.relationshipId
+                INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+                INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+                INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+                INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+                INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+                INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+                INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+                WHERE orderIndex.ordinal > ?
+                  AND source.nodeType = 'phrase_anchor'
+                  AND edge.relationshipType = 'cross_reference'
+                  AND resourceRelease.isActive = 1
+                  AND resourceRelease.isVerified = 1
+                ORDER BY orderIndex.ordinal
+                LIMIT 51
+            """.trimIndent()
+            val indexedPage = { afterOrdinal: Long ->
+                database.query(indexedPageSql, arrayOf(afterOrdinal)).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            add(cursor.getString(0))
+                            // Consume the complete projection, as Room does, rather than
+                            // benchmarking an ID-only query against the production join.
+                            for (column in 1 until cursor.columnCount) cursor.getType(column)
+                        }
+                    }
+                }
+            }
+            val indexedFirstPage = indexedPage(0L)
+            val indexedSecondPage = indexedPage(50L)
+            val indexedDeepPage = indexedPage(150_051L)
+            assertEquals(firstExplorePage.map { it.relationshipId }, indexedFirstPage)
+            assertEquals(secondExplorePage.map { it.relationshipId }, indexedSecondPage)
+            assertEquals(warmOffsetIds, indexedDeepPage)
+            val indexedTimings = mutableListOf<Long>()
+            repeat(5) {
+                val indexedStartedAt = SystemClock.elapsedRealtime()
+                val ids = indexedPage(150_051L)
+                indexedTimings += SystemClock.elapsedRealtime() - indexedStartedAt
+                assertEquals("Ordinal page must preserve ordered relationship identity", warmOffsetIds, ids)
+            }
+            val indexedMedianMs = median(indexedTimings)
+            Log.i(
+                "CrossReferencePackTest",
+                "Ordinal sidecar prototype: rows=305891; build=${ordinalBuildElapsedMs}ms; " +
+                    "additionalTempPages=${tempPagesAfter - tempPagesBefore}; " +
+                    "tempPageSize=${tempPageSize}; estimatedTempBytes=" +
+                    "${(tempPagesAfter - tempPagesBefore) * tempPageSize}; " +
+                    "deepPageMedian=${indexedMedianMs}ms; rawDeepPageTimings=${indexedTimings}; " +
+                    "first, second and deep ordered identities matched OFFSET exactly. " +
+                    "Diagnostic only; production schema unchanged."
+            )
+
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+                database.execSQL("DROP TABLE IF EXISTS temp.explore_order_probe")
+            }
+
             // Verify keyset equivalence at the beginning, page boundary, a mid/deep
             // boundary, and the final row. The last-row cursor must yield an empty page.
             fun cursorAt(offset: Int): List<Any> =
@@ -527,9 +750,8 @@ class CrossReferencePackTest {
                 verse = 1
             )
             assertNotNull("Genesis 1:1 should exist before importing its references", genesis11)
-            val references = graphDao.crossReferencesForPassage(
-                requireNotNull(genesis11).passageKey
-            ).first()
+            val genesisPassageKey = requireNotNull(genesis11).passageKey
+            val references = graphDao.crossReferencesForPassage(genesisPassageKey).first()
 
             val beginningReference = references.firstOrNull {
                 it.anchorPhrase == "beginning" &&
@@ -561,13 +783,55 @@ class CrossReferencePackTest {
                 requireNotNull(release).contentSha256?.matches(Regex("^[0-9a-f]{64}$")) == true
             )
 
+            // A persisted verified flag is not sufficient for current-process
+            // access. Reader-facing repository flows stay empty until refresh
+            // validates the complete stored graph and its provenance.
+            CrossReferenceLoadState.available(
+                "Test current-session verification gate.",
+                hasResolved = false
+            )
+            val gatedRepository = BibleRepository(app.db)
+            assertTrue(
+                "Reader must not expose persisted graph rows before current-session verification",
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isEmpty()
+            )
+
             val refreshStartedAt = SystemClock.elapsedRealtime()
-            CrossReferenceLoader.refresh(context, app.db)
+            CrossReferenceLoader.refreshInBackground(
+                context,
+                app.db,
+                delayMillis = 500L
+            )
+            assertEquals(
+                "A queued verification must publish its busy state immediately",
+                CrossReferencePackPhase.VERIFYING,
+                CrossReferenceLoadState.status.value.phase
+            )
+            assertTrue(
+                "Reader relationships must remain gated during the verification delay",
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isEmpty()
+            )
+            delay(100L)
+            assertEquals(
+                "Verification must remain visibly busy until its background scan starts",
+                CrossReferencePackPhase.VERIFYING,
+                CrossReferenceLoadState.status.value.phase
+            )
+            val refreshStatus = withTimeout(120_000) {
+                CrossReferenceLoadState.status.first { status ->
+                    status.phase == CrossReferencePackPhase.INSTALLED ||
+                        status.phase == CrossReferencePackPhase.FAILED
+                }
+            }
             val refreshElapsedMs = SystemClock.elapsedRealtime() - refreshStartedAt
             assertEquals(
-                "An untouched installed graph should pass on-demand integrity verification",
+                "The process-scoped background verifier should validate an untouched installed graph",
                 CrossReferencePackPhase.INSTALLED,
-                CrossReferenceLoadState.status.value.phase
+                refreshStatus.phase
+            )
+            assertTrue(
+                "Reader relationships become visible after successful current-session verification",
+                gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isNotEmpty()
             )
             Log.i(
                 "CrossReferencePackTest",

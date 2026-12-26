@@ -133,6 +133,99 @@ class DatabaseMigrationTest {
         }
     }
 
+
+    @Test
+    fun migrationTwoToThreeDropsOnlyRedundantIndexesAndPreservesRows() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(null)
+            .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE resource_releases (releaseId TEXT NOT NULL PRIMARY KEY, resourceId TEXT NOT NULL, version TEXT NOT NULL)")
+                    db.execSQL("CREATE UNIQUE INDEX index_resource_releases_resourceId_version ON resource_releases(resourceId, version)")
+                    db.execSQL("CREATE INDEX index_resource_releases_resourceId ON resource_releases(resourceId)")
+                    db.execSQL("INSERT INTO resource_releases VALUES ('release-1', 'resource-1', '1')")
+
+                    db.execSQL("CREATE TABLE text_units (id INTEGER NOT NULL PRIMARY KEY, resourceReleaseId TEXT NOT NULL, unitType TEXT NOT NULL, sequence INTEGER NOT NULL)")
+                    db.execSQL("CREATE INDEX index_text_units_resourceReleaseId_unitType_sequence ON text_units(resourceReleaseId, unitType, sequence)")
+                    db.execSQL("CREATE INDEX index_text_units_resourceReleaseId ON text_units(resourceReleaseId)")
+                    db.execSQL("INSERT INTO text_units VALUES (1, 'release-1', 'verse', 1)")
+
+                    db.execSQL("CREATE TABLE surface_terms (resourceReleaseId TEXT NOT NULL, token TEXT NOT NULL, tokenLength INTEGER NOT NULL, initial TEXT NOT NULL, PRIMARY KEY(resourceReleaseId, token))")
+                    db.execSQL("CREATE INDEX index_surface_terms_resourceReleaseId ON surface_terms(resourceReleaseId)")
+                    db.execSQL("CREATE INDEX index_surface_terms_resourceReleaseId_tokenLength ON surface_terms(resourceReleaseId, tokenLength)")
+                    db.execSQL("CREATE INDEX index_surface_terms_resourceReleaseId_initial ON surface_terms(resourceReleaseId, initial)")
+                    db.execSQL("INSERT INTO surface_terms VALUES ('release-1', 'grace', 5, 'g')")
+
+                    db.execSQL("CREATE TABLE resource_nodes (nodeKey TEXT NOT NULL PRIMARY KEY, resourceReleaseId TEXT NOT NULL, sourceKey TEXT NOT NULL)")
+                    db.execSQL("CREATE UNIQUE INDEX index_resource_nodes_resourceReleaseId_sourceKey ON resource_nodes(resourceReleaseId, sourceKey)")
+                    db.execSQL("CREATE INDEX index_resource_nodes_resourceReleaseId ON resource_nodes(resourceReleaseId)")
+                    db.execSQL("INSERT INTO resource_nodes VALUES ('node-1', 'release-1', 'source-1')")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    error("The test database must begin at schema version 2")
+                }
+            })
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(configuration)
+
+        try {
+            val database = helper.writableDatabase
+            AppDatabase.MIGRATION_2_3.migrate(database)
+
+            val rows = listOf(
+                "SELECT releaseId FROM resource_releases" to "release-1",
+                "SELECT id FROM text_units" to "1",
+                "SELECT token FROM surface_terms" to "grace",
+                "SELECT nodeKey FROM resource_nodes" to "node-1"
+            )
+            rows.forEach { (sql, expected) ->
+                assertEquals("Migration must preserve existing rows", expected, database.query(sql).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    cursor.getString(0)
+                })
+            }
+
+            val removedIndexes = listOf(
+                "index_resource_releases_resourceId",
+                "index_text_units_resourceReleaseId",
+                "index_surface_terms_resourceReleaseId",
+                "index_resource_nodes_resourceReleaseId"
+            )
+            removedIndexes.forEach { index ->
+                assertFalse(
+                    "Redundant index $index must be removed",
+                    database.query(
+                        "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                        arrayOf(index)
+                    ).use { it.moveToFirst() }
+                )
+            }
+
+            val requiredIndexes = mapOf(
+                "resource_releases" to setOf("index_resource_releases_resourceId_version"),
+                "text_units" to setOf("index_text_units_resourceReleaseId_unitType_sequence"),
+                "surface_terms" to setOf(
+                    "sqlite_autoindex_surface_terms_1",
+                    "index_surface_terms_resourceReleaseId_tokenLength",
+                    "index_surface_terms_resourceReleaseId_initial"
+                ),
+                "resource_nodes" to setOf("index_resource_nodes_resourceReleaseId_sourceKey")
+            )
+            requiredIndexes.forEach { (table, expected) ->
+                val actual = mutableSetOf<String>()
+                database.query("PRAGMA index_list($table)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) actual += cursor.getString(nameIndex)
+                }
+                assertTrue("Required indexes for $table must remain: $actual", actual.containsAll(expected))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
     private fun columnsAfterMigration(database: SupportSQLiteDatabase): Map<String, Pair<String, Int>> {
         val columns = mutableMapOf<String, Pair<String, Int>>()
         database.query("PRAGMA table_info(resource_releases)").use { cursor ->

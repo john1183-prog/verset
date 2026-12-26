@@ -974,11 +974,13 @@ interface EditionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(edition: BibleEditionEntity)
 }
-data class PassageAnchorLookup(
-    val id: Long,
-    val bookOrder: Int,
-    val chapterLabel: String,
-    val startVerseLabel: String
+data class ExploreCrossReferenceCursor(
+    val sourceBookIndex: Int,
+    val sourceChapter: Int,
+    val sourceVerse: Int,
+    val sourceRecordKey: String,
+    val targetSortKey: String,
+    val relationshipId: String
 )
 
 data class ExploreCrossReferenceView(
@@ -1001,7 +1003,8 @@ data class ExploreCrossReferenceView(
     val provenanceClass: String,
     val derivationMethod: String?,
     val limitations: String?,
-    val sourceRecordLocator: String
+    val sourceRecordLocator: String,
+    val targetSortKey: String
 )
 
 data class CrossReferenceView(
@@ -1044,6 +1047,9 @@ interface ResourceGraphDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertNodes(nodes: List<ResourceNodeEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNodesIgnoringDuplicates(nodes: List<ResourceNodeEntity>)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEdges(edges: List<RelationshipEdgeEntity>)
 
@@ -1056,15 +1062,14 @@ interface ResourceGraphDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAlignmentMembers(members: List<PassageAlignmentMemberEntity>)
 
-    @Query("""
-        SELECT id, bookOrder, chapterLabel, startVerseLabel
-        FROM passage_anchors
-        WHERE editionId = :editionId
-    """)
-    suspend fun passageAnchorsForEdition(editionId: String): List<PassageAnchorLookup>
-
     @Query("SELECT COUNT(*) FROM resource_nodes WHERE resourceReleaseId = :releaseId")
     suspend fun nodeCountForRelease(releaseId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM resource_nodes
+        WHERE resourceReleaseId = :releaseId AND nodeType = 'passage_reference'
+    """)
+    suspend fun targetNodeCountForRelease(releaseId: String): Int
 
     @Query("""
         SELECT COUNT(*)
@@ -1148,7 +1153,8 @@ interface ResourceGraphDao {
             provenance.provenanceClass AS provenanceClass,
             provenance.derivationMethod AS derivationMethod,
             provenance.limitations AS limitations,
-            provenance.sourceRecordLocator AS sourceRecordLocator
+            provenance.sourceRecordLocator AS sourceRecordLocator,
+            target.sourceKey AS targetSortKey
         FROM relationship_edges edge
         INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
         INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
@@ -1167,6 +1173,71 @@ interface ResourceGraphDao {
         LIMIT :limit OFFSET :offset
     """)
     suspend fun exploreCrossReferencePage(limit: Int, offset: Int): List<ExploreCrossReferenceView>
+
+    @Query("""
+        SELECT
+            edge.relationshipId AS relationshipId,
+            sourceAnchor.bookOrder AS sourceBookIndex,
+            CAST(sourceAnchor.chapterLabel AS INTEGER) AS sourceChapter,
+            CAST(sourceAnchor.startVerseLabel AS INTEGER) AS sourceVerse,
+            source.displayLabel AS sourcePhrase,
+            source.sourceKey AS sourceRecordKey,
+            targetAnchor.bookOrder AS targetBookIndex,
+            CAST(targetAnchor.chapterLabel AS INTEGER) AS targetChapter,
+            CAST(targetAnchor.startVerseLabel AS INTEGER) AS targetVerse,
+            target.displayLabel AS targetReference,
+            edge.relationshipType AS relationshipType,
+            provenanceSource.name AS sourceName,
+            provenanceSource.sourceUrl AS sourceUrl,
+            provenanceSource.licenseId AS licenseId,
+            provenanceSource.attribution AS attribution,
+            resourceRelease.sourceRevision AS sourceRevision,
+            provenance.provenanceClass AS provenanceClass,
+            provenance.derivationMethod AS derivationMethod,
+            provenance.limitations AS limitations,
+            provenance.sourceRecordLocator AS sourceRecordLocator,
+            target.sourceKey AS targetSortKey
+        FROM relationship_edges edge
+        INNER JOIN resource_nodes source ON source.nodeKey = edge.sourceNodeKey
+        INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
+        INNER JOIN passage_anchors sourceAnchor ON sourceAnchor.id = source.passageAnchorId
+        INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
+        INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
+        INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
+        INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
+        WHERE source.nodeType = 'phrase_anchor'
+          AND edge.relationshipType = 'cross_reference'
+          AND resourceRelease.isActive = 1
+          AND resourceRelease.isVerified = 1
+          AND (
+              sourceAnchor.bookOrder,
+              CAST(sourceAnchor.chapterLabel AS INTEGER),
+              CAST(sourceAnchor.startVerseLabel AS INTEGER),
+              source.sourceKey,
+              target.sourceKey,
+              edge.relationshipId
+          ) > (
+              :afterBookOrder,
+              :afterChapter,
+              :afterVerse,
+              :afterSourceKey,
+              :afterTargetKey,
+              :afterRelationshipId
+          )
+        ORDER BY sourceAnchor.bookOrder, CAST(sourceAnchor.chapterLabel AS INTEGER),
+                 CAST(sourceAnchor.startVerseLabel AS INTEGER), source.sourceKey, target.sourceKey,
+                 edge.relationshipId
+        LIMIT :limit
+    """)
+    suspend fun exploreCrossReferencePageAfter(
+        limit: Int,
+        afterBookOrder: Int,
+        afterChapter: Int,
+        afterVerse: Int,
+        afterSourceKey: String,
+        afterTargetKey: String,
+        afterRelationshipId: String
+    ): List<ExploreCrossReferenceView>
 }
 
 @Dao

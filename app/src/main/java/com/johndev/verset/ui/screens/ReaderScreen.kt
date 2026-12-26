@@ -41,7 +41,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.VersetApp
 import com.johndev.verset.data.CrossReferenceLoadState
+import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.CrossReferenceView
 import com.johndev.verset.data.Prefs
@@ -1258,11 +1260,14 @@ private fun CrossReferenceSheet(
 ) {
     val references by repository.crossReferencesForPassage(verse.passageKey)
         .collectAsState(initial = emptyList())
+    val context = LocalContext.current
+    val app = context.applicationContext as? VersetApp
     val groups = remember(references) {
         references.groupBy { it.sourceNodeKey }.toList()
     }
     val packStatus by CrossReferenceLoadState.status.collectAsState()
     val uriHandler = LocalUriHandler.current
+
     val sourceRecord = references.firstOrNull()
     var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
         mutableStateOf(false)
@@ -1293,9 +1298,10 @@ private fun CrossReferenceSheet(
                     CrossReferencePackPhase.INSTALLED ->
                         "The installed dataset has no source records for this passage."
                     CrossReferencePackPhase.DOWNLOADING,
-                    CrossReferencePackPhase.VERIFYING,
                     CrossReferencePackPhase.INSTALLING ->
                         "The cross-reference resource is being installed. You can keep reading while it finishes."
+                    CrossReferencePackPhase.VERIFYING ->
+                        "Checking the cross-reference resource. You can keep reading; links appear after verification."
                     else ->
                         "The optional KJV cross-reference pack is not installed. Install it from Explore to browse these relationships offline."
                 }
