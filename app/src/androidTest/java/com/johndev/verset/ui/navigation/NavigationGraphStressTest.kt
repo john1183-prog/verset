@@ -1,5 +1,6 @@
 package com.johndev.verset.ui.navigation
 
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -152,6 +153,20 @@ class NavigationGraphStressTest {
                 }
             }
             val verificationStartedAt = SystemClock.elapsedRealtime()
+            fun logMemorySample(label: String) {
+                val runtime = Runtime.getRuntime()
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                val javaHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
+                Log.i(
+                    "NavigationGraphStressTest",
+                    "Memory sample ($label): processPss=${memoryInfo.totalPss}KiB, " +
+                        "javaHeapUsed=${javaHeapUsedBytes}B, " +
+                        "javaHeapCommitted=${runtime.totalMemory()}B, " +
+                        "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B."
+                )
+            }
+            logMemorySample("verification start")
             val navigationCycleTimingsMs = ArrayList<Long>(24)
             repeat(24) { cycle ->
                 val cycleStartedAt = SystemClock.elapsedRealtime()
@@ -162,6 +177,9 @@ class NavigationGraphStressTest {
                     CrossReferenceLoadState.status.value.phase
                 )
                 navigationCycleTimingsMs += SystemClock.elapsedRealtime() - cycleStartedAt
+                if ((cycle + 1) % 6 == 0) {
+                    logMemorySample("after ${cycle + 1} cycles")
+                }
             }
             val navigationElapsedMs = SystemClock.elapsedRealtime() - verificationStartedAt
             val sortedCycleTimingsMs = navigationCycleTimingsMs.sorted()
