@@ -908,15 +908,21 @@ object CrossReferenceLoader {
             logVerificationStage("nodes", stageStartedAt)
 
             stageStartedAt = SystemClock.elapsedRealtime()
+            // Walk the edge primary-key index in canonical relationshipId order.
+            // The source-node membership probe is a primary-key lookup. This avoids
+            // materializing a temporary ORDER BY B-tree for the 300k-edge graph.
+            // The benchmarked query preserves the exact canonical digest sequence.
             val edgeCursor = db.openHelper.readableDatabase.query(
                 """
-                SELECT relationshipId, sourceNodeKey, targetNodeKey,
-                       relationshipType, directionality, provenanceRecordId
-                FROM relationship_edges
-                WHERE sourceNodeKey IN (
-                    SELECT nodeKey FROM resource_nodes WHERE resourceReleaseId = ?
+                SELECT e.relationshipId, e.sourceNodeKey, e.targetNodeKey,
+                       e.relationshipType, e.directionality, e.provenanceRecordId
+                FROM relationship_edges AS e
+                    INDEXED BY sqlite_autoindex_relationship_edges_1
+                WHERE EXISTS (
+                    SELECT 1 FROM resource_nodes AS n
+                    WHERE n.nodeKey = e.sourceNodeKey AND n.resourceReleaseId = ?
                 )
-                ORDER BY relationshipId
+                ORDER BY e.relationshipId
                 """.trimIndent(),
                 arrayOf(releaseId)
             )
