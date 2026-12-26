@@ -38,7 +38,8 @@ class NavigationGraphStressTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun allTabsAndSecondaryRoutesSurviveRepeatedSwitching() = runBlocking {
+    fun allTabsAndSecondaryRoutesSurviveRepeatedSwitching() {
+        runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.applicationContext as VersetApp
         withTimeout(180_000) {
@@ -246,6 +247,7 @@ class NavigationGraphStressTest {
                     )
             }
             studyDatabase.close()
+            }
         }
     }
 }
