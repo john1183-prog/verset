@@ -212,8 +212,27 @@ class NavigationGraphStressTest {
                 CrossReferencePackPhase.INSTALLED,
                 CrossReferenceLoadState.status.value.phase
             )
-            // Confirm the fully installed state remains navigable too.
-            exerciseNavigationCycle()
+            // Compare navigation allocations after the expensive verifier has stopped.
+            // This separates transient verification pressure from allocations retained
+            // by repeated Compose route creation and disposal.
+            logMemorySample("verification complete")
+            val postVerificationStartedAt = SystemClock.elapsedRealtime()
+            repeat(24) { cycle ->
+                exerciseNavigationCycle()
+                assertEquals(
+                    "Navigation must remain stable after verification cycle ${cycle + 1}",
+                    CrossReferencePackPhase.INSTALLED,
+                    CrossReferenceLoadState.status.value.phase
+                )
+                if ((cycle + 1) % 6 == 0) {
+                    logMemorySample("post-verification after ${cycle + 1} cycles")
+                }
+            }
+            Log.i(
+                "NavigationGraphStressTest",
+                "Completed 24 additional tab/secondary-route cycles after verification in " +
+                    "${SystemClock.elapsedRealtime() - postVerificationStartedAt}ms."
+            )
         } finally {
             when (previousPackStatus.phase) {
                 CrossReferencePackPhase.INSTALLED ->
