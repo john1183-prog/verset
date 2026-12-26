@@ -931,8 +931,8 @@ object CrossReferenceLoader {
             logVerificationStage("edges", stageStartedAt)
 
             // Provenance is part of the relationship's meaning.
-            stageStartedAt = SystemClock.elapsedRealtime() Protect the source
-            // record, derivation notes, limitations, attribution and licence metadata
+            stageStartedAt = SystemClock.elapsedRealtime()
+            // Protect the source record, derivation notes, limitations, attribution and licence metadata
             // with the same fingerprint as the graph edges that depend on them.
             val provenanceCursor = db.openHelper.readableDatabase.query(
                 """
