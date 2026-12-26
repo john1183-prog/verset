@@ -160,7 +160,7 @@ class NavigationGraphStressTest {
                     INNER JOIN resource_nodes AS n ON n.nodeKey = e.sourceNodeKey
                     WHERE n.resourceReleaseId = ?
                     ORDER BY e.relationshipId
-                """.trimIndent()
+                """.trimIndent(),
                 "candidate-primary-key-scan" to """
                     SELECT e.relationshipId, e.sourceNodeKey, e.targetNodeKey,
                            e.relationshipType, e.directionality, e.provenanceRecordId
