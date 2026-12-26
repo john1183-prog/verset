@@ -161,6 +161,16 @@ class NavigationGraphStressTest {
                     WHERE n.resourceReleaseId = ?
                     ORDER BY e.relationshipId
                 """.trimIndent()
+                "candidate-primary-key-scan" to """
+                    SELECT e.relationshipId, e.sourceNodeKey, e.targetNodeKey,
+                           e.relationshipType, e.directionality, e.provenanceRecordId
+                    FROM relationship_edges AS e INDEXED BY sqlite_autoindex_relationship_edges_1
+                    WHERE EXISTS (
+                        SELECT 1 FROM resource_nodes AS n
+                        WHERE n.nodeKey = e.sourceNodeKey AND n.resourceReleaseId = ?
+                    )
+                    ORDER BY e.relationshipId
+                """.trimIndent()
             )
             for ((label, sql) in edgeQueryPlans) {
                 app.db.openHelper.readableDatabase
