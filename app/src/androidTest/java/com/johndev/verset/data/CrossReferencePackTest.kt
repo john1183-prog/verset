@@ -358,50 +358,12 @@ class CrossReferencePackTest {
                 keysetSecondPage.map { it.relationshipId }
             )
 
-            // Measure the current OFFSET query at increasing depths. Keep this diagnostic
-            // rather than enforcing emulator-specific latency thresholds in CI.
-            for (offset in listOf(0, 75_000, 150_000)) {
-                logMemoryCheckpoint("before OFFSET page offset=$offset")
-                val queryStartedAt = SystemClock.elapsedRealtime()
-                val page = graphDao.exploreCrossReferencePage(limit = 51, offset = offset)
-                val queryElapsedMs = SystemClock.elapsedRealtime() - queryStartedAt
-                logMemoryCheckpoint("after OFFSET page offset=$offset")
-                Log.i(
-                    "CrossReferencePackTest",
-                    "Explore page offset=${offset}, rows=${page.size}, elapsed=${queryElapsedMs}ms."
-                )
-                assertEquals("Expected a complete look-ahead page at offset ${offset}", 51, page.size)
-            }
-
-            // The existing ORDER BY tuple may not be unique because relationshipId is
-            // not currently part of it. Measure collisions before relying on it as a
-            // keyset cursor. The diagnostic query uses the same active/verified scope.
+            // Keep routine instrumentation memory-bounded. Deep OFFSET pagination
+            // was measured separately and caused SQLite's in-memory temporary sorter
+            // to grow the emulator process above 1 GiB. The app uses keyset pagination;
+            // this test verifies deterministic page boundaries without reproducing that
+            // deliberately pathological OFFSET workload in the same process.
             val fromAndWhere = exploreSql.substringAfter("FROM ").substringBefore("ORDER BY")
-            val duplicateOrderGroups = app.db.openHelper.readableDatabase.query(
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT 1
-                    FROM $fromAndWhere
-                    GROUP BY sourceAnchor.bookOrder,
-                             CAST(sourceAnchor.chapterLabel AS INTEGER),
-                             CAST(sourceAnchor.startVerseLabel AS INTEGER),
-                             source.sourceKey,
-                             target.sourceKey
-                    HAVING COUNT(*) > 1
-                )
-                """.trimIndent(),
-                emptyArray()
-            ).use { cursor ->
-                cursor.moveToFirst()
-                cursor.getLong(0)
-            }
-            Log.i(
-                "CrossReferencePackTest",
-                "Explore duplicate ordering groups before relationshipId tie-breaker=$duplicateOrderGroups."
-            )
-
-            // Compare a deterministic keyset page with the equivalent stable OFFSET
-            // page at depth 150,051. relationshipId is the final unique tie-breaker.
             val stableOrder = """
                 ORDER BY sourceAnchor.bookOrder,
                          CAST(sourceAnchor.chapterLabel AS INTEGER),
@@ -411,45 +373,7 @@ class CrossReferencePackTest {
                          edge.relationshipId
             """.trimIndent()
             val stableOffsetPrefix = exploreSql.substringBefore("ORDER BY")
-            logMemoryCheckpoint("before stable deep OFFSET query")
-            val stableDeepStartedAt = SystemClock.elapsedRealtime()
-            val stableDeepIds = app.db.openHelper.readableDatabase.query(
-                stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150000",
-                emptyArray()
-            ).use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) add(cursor.getString(0))
-                }
-            }
-            val stableDeepElapsedMs = SystemClock.elapsedRealtime() - stableDeepStartedAt
-            logMemoryCheckpoint("after stable deep OFFSET query")
-            assertEquals(51, stableDeepIds.size)
-            val cursorRelationshipId = stableDeepIds[50]
-
-            val cursorTuple = app.db.openHelper.readableDatabase.query(
-                """
-                SELECT sourceAnchor.bookOrder,
-                       CAST(sourceAnchor.chapterLabel AS INTEGER),
-                       CAST(sourceAnchor.startVerseLabel AS INTEGER),
-                       source.sourceKey,
-                       target.sourceKey,
-                       edge.relationshipId
-                FROM $fromAndWhere
-                  AND edge.relationshipId = ?
-                """.trimIndent(),
-                arrayOf(cursorRelationshipId)
-            ).use { cursor ->
-                assertTrue("The deep-page cursor row must resolve", cursor.moveToFirst())
-                listOf<Any>(
-                    cursor.getInt(0),
-                    cursor.getInt(1),
-                    cursor.getInt(2),
-                    cursor.getString(3),
-                    cursor.getString(4),
-                    cursor.getString(5)
-                )
-            }
-
+            val database = app.db.openHelper.readableDatabase
             val keysetSql = stableOffsetPrefix + """
                 AND (
                     sourceAnchor.bookOrder,
@@ -460,174 +384,12 @@ class CrossReferencePackTest {
                     edge.relationshipId
                 ) > (?, ?, ?, ?, ?, ?)
             """ + stableOrder + " LIMIT 51"
-            val stableNextOffsetSql = stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150051"
-            val database = app.db.openHelper.readableDatabase
-            fun explain(sql: String, args: Array<Any?>): List<String> =
-                database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
-                    buildList {
-                        while (cursor.moveToNext()) add(cursor.getString(3))
-                    }
-                }
-
-            // Diagnostic only: force an anchor-first join order and the existing
-            // passageAnchorId/sourceNodeKey indexes. This is deliberately not used
-            // by production DAO code. Exact ordered identities must match before
-            // its plan or timings are considered useful.
-            val anchorFirstSql = exploreSql.substringBefore("FROM ") + """
-                FROM passage_anchors sourceAnchor
-                CROSS JOIN resource_nodes source
-                    INDEXED BY index_resource_nodes_passageAnchorId
-                    ON source.passageAnchorId = sourceAnchor.id
-                CROSS JOIN relationship_edges edge
-                    INDEXED BY index_relationship_edges_sourceNodeKey
-                    ON edge.sourceNodeKey = source.nodeKey
-                   AND edge.relationshipType = 'cross_reference'
-                INNER JOIN resource_nodes target ON target.nodeKey = edge.targetNodeKey
-                INNER JOIN passage_anchors targetAnchor ON targetAnchor.id = target.passageAnchorId
-                INNER JOIN provenance_records provenance ON provenance.provenanceRecordId = edge.provenanceRecordId
-                INNER JOIN provenance_sources provenanceSource ON provenanceSource.sourceId = provenance.sourceId
-                INNER JOIN resource_releases resourceRelease ON resourceRelease.releaseId = source.resourceReleaseId
-                WHERE source.nodeType = 'phrase_anchor'
-                  AND resourceRelease.isActive = 1
-                  AND resourceRelease.isVerified = 1
-                ORDER BY sourceAnchor.bookOrder,
-                         CAST(sourceAnchor.chapterLabel AS INTEGER),
-                         CAST(sourceAnchor.startVerseLabel AS INTEGER),
-                         source.sourceKey, target.sourceKey, edge.relationshipId
-                LIMIT 51 OFFSET 150000
-            """.trimIndent()
-            Log.i(
-                "CrossReferencePackTest",
-                "Anchor-first forced-index query plan: ${explain(anchorFirstSql, emptyArray()).joinToString(" | ")}"
-            )
-            logMemoryCheckpoint("before anchor-first deep OFFSET query")
-            val anchorFirstStartedAt = SystemClock.elapsedRealtime()
-            val anchorFirstDeepIds = database.query(anchorFirstSql, emptyArray()).use { cursor ->
-                buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
-            }
-            val anchorFirstElapsedMs = SystemClock.elapsedRealtime() - anchorFirstStartedAt
-            logMemoryCheckpoint("after anchor-first deep OFFSET query")
-            assertEquals(
-                "Anchor-first diagnostic must preserve the exact deep-page relationship order",
-                stableDeepIds,
-                anchorFirstDeepIds
-            )
-            Log.i(
-                "CrossReferencePackTest",
-                "Anchor-first diagnostic deep page matched all ${anchorFirstDeepIds.size} relationship IDs; " +
-                    "elapsed=${anchorFirstElapsedMs}ms. Diagnostic only; no production query changed."
-            )
-            Log.i(
-                "CrossReferencePackTest",
-                "Deep OFFSET query plan: ${explain(stableNextOffsetSql, emptyArray()).joinToString(" | ")}"
-            )
-            Log.i(
-                "CrossReferencePackTest",
-                "Deep keyset query plan: ${explain(keysetSql, cursorTuple.toTypedArray()).joinToString(" | ")}"
-            )
-            val keysetQuery = { tuple: List<Any> ->
-                database.query(
-                    keysetSql,
-                    tuple.toTypedArray()
-                ).use { cursor ->
+            fun keysetQuery(tuple: List<Any>): List<String> =
+                database.query(keysetSql, tuple.toTypedArray()).use { cursor ->
                     buildList {
                         while (cursor.moveToNext()) add(cursor.getString(0))
                     }
                 }
-            }
-            val stableNextOffsetQuery = {
-                app.db.openHelper.readableDatabase.query(
-                    stableNextOffsetSql,
-                    emptyArray()
-                ).use { cursor ->
-                    buildList {
-                        while (cursor.moveToNext()) add(cursor.getString(0))
-                    }
-                }
-            }
-
-            // Warm both query paths, then alternate their order to reduce systematic
-            // cache/order bias. Compare identities on every measured iteration.
-            logMemoryCheckpoint("before warm deep OFFSET and keyset queries")
-            val warmOffsetIds = stableNextOffsetQuery()
-            logMemoryCheckpoint("after warm deep OFFSET query")
-            val warmKeysetIds = keysetQuery(cursorTuple)
-            logMemoryCheckpoint("after warm deep keyset query")
-            assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
-            assertEquals(51, warmKeysetIds.size)
-
-            // Exercise the actual Room DAO query at the same deep cursor, not
-            // only the equivalent raw SQLite diagnostic statement.
-            val productionKeysetStartedAt = SystemClock.elapsedRealtime()
-            val productionKeysetPage = graphDao.exploreCrossReferencePageAfter(
-                limit = 51,
-                afterBookOrder = cursorTuple[0] as Int,
-                afterChapter = cursorTuple[1] as Int,
-                afterVerse = cursorTuple[2] as Int,
-                afterSourceKey = cursorTuple[3] as String,
-                afterTargetKey = cursorTuple[4] as String,
-                afterRelationshipId = cursorTuple[5] as String
-            )
-            val productionKeysetElapsedMs = SystemClock.elapsedRealtime() - productionKeysetStartedAt
-            assertEquals(
-                "Production DAO keyset page must match the stable OFFSET page",
-                warmOffsetIds,
-                productionKeysetPage.map { it.relationshipId }
-            )
-            Log.i(
-                "CrossReferencePackTest",
-                "Production Room keyset deep page matched ${productionKeysetPage.size} IDs; " +
-                    "elapsed=${productionKeysetElapsedMs}ms."
-            )
-
-            val offsetTimings = mutableListOf<Long>()
-            val keysetTimings = mutableListOf<Long>()
-            var stableNextOffsetIds = emptyList<String>()
-            var keysetIds = emptyList<String>()
-            repeat(5) { iteration ->
-                logMemoryCheckpoint("before paired query iteration=$iteration")
-                if (iteration % 2 == 0) {
-                    var startedAt = SystemClock.elapsedRealtime()
-                    stableNextOffsetIds = stableNextOffsetQuery()
-                    offsetTimings += SystemClock.elapsedRealtime() - startedAt
-                    startedAt = SystemClock.elapsedRealtime()
-                    keysetIds = keysetQuery(cursorTuple)
-                    keysetTimings += SystemClock.elapsedRealtime() - startedAt
-                } else {
-                    var startedAt = SystemClock.elapsedRealtime()
-                    keysetIds = keysetQuery(cursorTuple)
-                    keysetTimings += SystemClock.elapsedRealtime() - startedAt
-                    startedAt = SystemClock.elapsedRealtime()
-                    stableNextOffsetIds = stableNextOffsetQuery()
-                    offsetTimings += SystemClock.elapsedRealtime() - startedAt
-                }
-                assertEquals(
-                    "Keyset and stable OFFSET pages must return identical ordered identities",
-                    stableNextOffsetIds,
-                    keysetIds
-                )
-                assertEquals(51, keysetIds.size)
-                logMemoryCheckpoint("after paired query iteration=$iteration")
-            }
-            fun median(values: List<Long>): Long = values.sorted()[values.size / 2]
-            val offsetMedianMs = median(offsetTimings)
-            val keysetMedianMs = median(keysetTimings)
-            Log.i(
-                "CrossReferencePackTest",
-                "Explore deep-page baseline OFFSET at 150000 took ${stableDeepElapsedMs}ms; " +
-                    "paired 5-run median OFFSET=${offsetMedianMs}ms, " +
-                    "keyset=${keysetMedianMs}ms; raw OFFSET=${offsetTimings}; " +
-                    "raw keyset=${keysetTimings}; " +
-                    "duplicate pre-tie-breaker groups=${duplicateOrderGroups}; " +
-                    "all five ordered identity comparisons passed."
-            )
-            // The ordinal sidecar prototype was measured and rejected: it added about 40.7 MiB
-            // of temporary storage without beating production keyset pagination. Keep the
-            // reproducible timings in PR/issue history, not in this correctness test; running
-            // it here also contaminated subsequent process-memory diagnostics.
-
-            // Verify keyset equivalence at the beginning, page boundary, a mid/deep
-            // boundary, and the final row. The last-row cursor must yield an empty page.
             fun cursorAt(offset: Int): List<Any> =
                 database.query(
                     """
@@ -653,6 +415,40 @@ class CrossReferencePackTest {
                         cursor.getString(5)
                     )
                 }
+            fun explain(sql: String, args: Array<Any?>): List<String> =
+                database.query("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(3))
+                    }
+                }
+            Log.i(
+                "CrossReferencePackTest",
+                "Production keyset query plan: " +
+                    explain(keysetSql, cursorAt(49).toTypedArray()).joinToString(" | ")
+            )
+
+            // Compare consecutive production DAO pages with the bounded OFFSET
+            // baseline. The final relationship ID is the unique tie-breaker.
+            val thirdOffsetPage = graphDao.exploreCrossReferencePage(limit = 51, offset = 100)
+            val secondPageCursor = secondExplorePage[49]
+            val thirdKeysetPage = graphDao.exploreCrossReferencePageAfter(
+                limit = 51,
+                afterBookOrder = secondPageCursor.sourceBookIndex,
+                afterChapter = secondPageCursor.sourceChapter,
+                afterVerse = secondPageCursor.sourceVerse,
+                afterSourceKey = secondPageCursor.sourceRecordKey,
+                afterTargetKey = secondPageCursor.targetSortKey,
+                afterRelationshipId = secondPageCursor.relationshipId
+            )
+            assertEquals(
+                "Third keyset page must match the bounded OFFSET baseline",
+                thirdOffsetPage.map { it.relationshipId },
+                thirdKeysetPage.map { it.relationshipId }
+            )
+            assertEquals(51, thirdKeysetPage.size)
+            logMemoryCheckpoint("after three bounded production Explore pages")
+
+            // Independently exercise the tuple predicate at both page boundaries.
             val totalExploreRows = database.query(
                 "SELECT COUNT(*) FROM $fromAndWhere",
                 emptyArray()
@@ -660,7 +456,7 @@ class CrossReferencePackTest {
                 cursor.moveToFirst()
                 cursor.getInt(0)
             }
-            for (boundaryOffset in listOf(0, 49, 75_000, 150_050).filter { it < totalExploreRows }) {
+            for (boundaryOffset in listOf(0, 49).filter { it < totalExploreRows }) {
                 val expected = database.query(
                     stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET ${boundaryOffset + 1}",
                     emptyArray()
@@ -669,18 +465,10 @@ class CrossReferencePackTest {
                         while (cursor.moveToNext()) add(cursor.getString(0))
                     }
                 }
-                val actual = keysetQuery(cursorAt(boundaryOffset))
                 assertEquals(
                     "Keyset must match OFFSET after cursor boundary $boundaryOffset",
                     expected,
-                    actual
-                )
-            }
-            if (totalExploreRows > 0) {
-                val finalRowCursor = cursorAt(totalExploreRows - 1)
-                assertTrue(
-                    "Keyset after the final row must return no results",
-                    keysetQuery(finalRowCursor).isEmpty()
+                    keysetQuery(cursorAt(boundaryOffset))
                 )
             }
 
