@@ -133,6 +133,32 @@ class CrossReferencePackTest {
             )
 
             val graphDao = app.db.resourceGraphDao()
+            fun logMemoryCheckpoint(label: String) {
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                Log.i(
+                    "CrossReferencePackTest",
+                    "Memory checkpoint=$label, processPss=${memoryInfo.totalPss}KiB, " +
+                        "nativePss=${memoryInfo.nativePss}KiB, " +
+                        "nativePrivateDirty=${memoryInfo.nativePrivateDirty}KiB, " +
+                        "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B, " +
+                        "nativeHeapFree=${Debug.getNativeHeapFreeSize()}B, " +
+                        "nativeHeapSize=${Debug.getNativeHeapSize()}B."
+                )
+            }
+            val tempStoreMode = app.db.openHelper.readableDatabase.query("PRAGMA temp_store").use {
+                it.moveToFirst()
+                it.getInt(0)
+            }
+            val sqliteCacheSize = app.db.openHelper.readableDatabase.query("PRAGMA cache_size").use {
+                it.moveToFirst()
+                it.getInt(0)
+            }
+            Log.i(
+                "CrossReferencePackTest",
+                "SQLite memory settings: temp_store=$tempStoreMode, cache_size=$sqliteCacheSize."
+            )
+            logMemoryCheckpoint("after import before Explore query diagnostics")
             assertEquals(139_241, graphDao.nodeCountForRelease(releaseId))
             assertEquals(305_891, graphDao.edgeCountForRelease(releaseId))
             assertEquals(0, graphDao.invalidEdgeCountForRelease(releaseId))
@@ -295,8 +321,11 @@ class CrossReferencePackTest {
             }
 
 
+            logMemoryCheckpoint("before first OFFSET pages")
             val firstExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 0)
+            logMemoryCheckpoint("after first OFFSET page")
             val secondExplorePage = graphDao.exploreCrossReferencePage(limit = 51, offset = 50)
+            logMemoryCheckpoint("after second OFFSET page")
             assertEquals("The Explore query should return one look-ahead row", 51, firstExplorePage.size)
             assertEquals("The next page should begin after the first 50 rows", 51, secondExplorePage.size)
             assertTrue(
@@ -332,9 +361,11 @@ class CrossReferencePackTest {
             // Measure the current OFFSET query at increasing depths. Keep this diagnostic
             // rather than enforcing emulator-specific latency thresholds in CI.
             for (offset in listOf(0, 75_000, 150_000)) {
+                logMemoryCheckpoint("before OFFSET page offset=$offset")
                 val queryStartedAt = SystemClock.elapsedRealtime()
                 val page = graphDao.exploreCrossReferencePage(limit = 51, offset = offset)
                 val queryElapsedMs = SystemClock.elapsedRealtime() - queryStartedAt
+                logMemoryCheckpoint("after OFFSET page offset=$offset")
                 Log.i(
                     "CrossReferencePackTest",
                     "Explore page offset=${offset}, rows=${page.size}, elapsed=${queryElapsedMs}ms."
@@ -380,6 +411,7 @@ class CrossReferencePackTest {
                          edge.relationshipId
             """.trimIndent()
             val stableOffsetPrefix = exploreSql.substringBefore("ORDER BY")
+            logMemoryCheckpoint("before stable deep OFFSET query")
             val stableDeepStartedAt = SystemClock.elapsedRealtime()
             val stableDeepIds = app.db.openHelper.readableDatabase.query(
                 stableOffsetPrefix + stableOrder + " LIMIT 51 OFFSET 150000",
@@ -390,6 +422,7 @@ class CrossReferencePackTest {
                 }
             }
             val stableDeepElapsedMs = SystemClock.elapsedRealtime() - stableDeepStartedAt
+            logMemoryCheckpoint("after stable deep OFFSET query")
             assertEquals(51, stableDeepIds.size)
             val cursorRelationshipId = stableDeepIds[50]
 
@@ -467,11 +500,13 @@ class CrossReferencePackTest {
                 "CrossReferencePackTest",
                 "Anchor-first forced-index query plan: ${explain(anchorFirstSql, emptyArray()).joinToString(" | ")}"
             )
+            logMemoryCheckpoint("before anchor-first deep OFFSET query")
             val anchorFirstStartedAt = SystemClock.elapsedRealtime()
             val anchorFirstDeepIds = database.query(anchorFirstSql, emptyArray()).use { cursor ->
                 buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
             }
             val anchorFirstElapsedMs = SystemClock.elapsedRealtime() - anchorFirstStartedAt
+            logMemoryCheckpoint("after anchor-first deep OFFSET query")
             assertEquals(
                 "Anchor-first diagnostic must preserve the exact deep-page relationship order",
                 stableDeepIds,
@@ -513,8 +548,11 @@ class CrossReferencePackTest {
 
             // Warm both query paths, then alternate their order to reduce systematic
             // cache/order bias. Compare identities on every measured iteration.
+            logMemoryCheckpoint("before warm deep OFFSET and keyset queries")
             val warmOffsetIds = stableNextOffsetQuery()
+            logMemoryCheckpoint("after warm deep OFFSET query")
             val warmKeysetIds = keysetQuery(cursorTuple)
+            logMemoryCheckpoint("after warm deep keyset query")
             assertEquals("Warm-up keyset and OFFSET pages must match", warmOffsetIds, warmKeysetIds)
             assertEquals(51, warmKeysetIds.size)
 
@@ -547,6 +585,7 @@ class CrossReferencePackTest {
             var stableNextOffsetIds = emptyList<String>()
             var keysetIds = emptyList<String>()
             repeat(5) { iteration ->
+                logMemoryCheckpoint("before paired query iteration=$iteration")
                 if (iteration % 2 == 0) {
                     var startedAt = SystemClock.elapsedRealtime()
                     stableNextOffsetIds = stableNextOffsetQuery()
@@ -568,6 +607,7 @@ class CrossReferencePackTest {
                     keysetIds
                 )
                 assertEquals(51, keysetIds.size)
+                logMemoryCheckpoint("after paired query iteration=$iteration")
             }
             fun median(values: List<Long>): Long = values.sorted()[values.size / 2]
             val offsetMedianMs = median(offsetTimings)
@@ -708,6 +748,7 @@ class CrossReferencePackTest {
                 gatedRepository.crossReferencesForPassage(genesisPassageKey).first().isEmpty()
             )
 
+            logMemoryCheckpoint("before background persisted-graph verification")
             val refreshStartedAt = SystemClock.elapsedRealtime()
             CrossReferenceLoader.refreshInBackground(
                 context,
