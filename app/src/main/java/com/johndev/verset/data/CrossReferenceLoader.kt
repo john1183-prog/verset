@@ -892,6 +892,9 @@ object CrossReferenceLoader {
                 // small heap, inspect the largest private-dirty mappings. This is
                 // debug-only and deliberately runs only for the anomalous case.
                 if (memoryInfo.nativePss > 128 * 1024) {
+                    val smaps = File("/proc/self/smaps")
+                    Log.i(TAG, "smaps diagnostic triggered: nativePss=${memoryInfo.nativePss}KiB, " +
+                        "exists=${smaps.exists()},canRead=${smaps.canRead()}.")
                     logLargestPrivateDirtyMappings()
                 }
             }
@@ -1183,6 +1186,7 @@ object CrossReferenceLoader {
         var pss = 0
         var privateDirty = 0
         var rss = 0
+        var mappingCount = 0
         fun retainCurrent() {
             if (privateDirty == 0 && pss == 0 && rss == 0) return
             val mapping = Mapping(header, pss, privateDirty, rss)
@@ -1198,9 +1202,13 @@ object CrossReferenceLoader {
             File("/proc/self/smaps").bufferedReader().use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
+                    val firstToken = line.substringBefore(' ')
+                    val isMappingHeader = firstToken.contains('-') &&
+                        firstToken.all { it == '-' || it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
                     when {
-                        Regex("^[0-9a-fA-F]+-[0-9a-fA-F]+\\s").containsMatchIn(line) -> {
+                        isMappingHeader -> {
                             retainCurrent()
+                            mappingCount++
                             header = line
                             pss = 0
                             privateDirty = 0
@@ -1213,6 +1221,7 @@ object CrossReferenceLoader {
                 }
                 retainCurrent()
             }
+            Log.i(TAG, "smaps diagnostic parsed $mappingCount mappings; retained ${largest.size}.")
             largest.forEachIndexed { index, mapping ->
                 Log.i(TAG, "Large private-dirty mapping #${index + 1}: " +
                     "privateDirty=${mapping.privateDirtyKiB}KiB,pSS=${mapping.pssKiB}KiB," +
