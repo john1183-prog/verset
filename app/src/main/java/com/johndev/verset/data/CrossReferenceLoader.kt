@@ -882,6 +882,10 @@ object CrossReferenceLoader {
                     "Graph verification stage=$stage, " +
                         "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}, " +
                         "processPss=${memoryInfo.totalPss}KiB, " +
+                        "pssBreakdown=dalvik:${memoryInfo.dalvikPss}KiB," +
+                        "native:${memoryInfo.nativePss}KiB,other:${memoryInfo.otherPss}KiB, " +
+                        "privateDirty=dalvik:${memoryInfo.dalvikPrivateDirty}KiB," +
+                        "native:${memoryInfo.nativePrivateDirty}KiB,other:${memoryInfo.otherPrivateDirty}KiB, " +
                         "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B."
                 )
             }
