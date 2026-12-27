@@ -888,6 +888,12 @@ object CrossReferenceLoader {
                         "native:${memoryInfo.nativePrivateDirty}KiB,other:${memoryInfo.otherPrivateDirty}KiB, " +
                         "nativeHeapAllocated=${Debug.getNativeHeapAllocatedSize()}B."
                 )
+                // If native PSS is anomalously large while the allocator reports a
+                // small heap, inspect the largest private-dirty mappings. This is
+                // debug-only and deliberately runs only for the anomalous case.
+                if (memoryInfo.nativePss > 128 * 1024) {
+                    logLargestPrivateDirtyMappings()
+                }
             }
 
             var stageStartedAt = SystemClock.elapsedRealtime()
@@ -1165,6 +1171,57 @@ object CrossReferenceLoader {
         context.assets.open(MANIFEST_ASSET).bufferedReader().use { reader ->
             JSONObject(reader.readText())
         }
+
+
+
+    /** Reports the largest private-dirty mappings when debug PSS accounting is anomalous. */
+    private fun logLargestPrivateDirtyMappings() {
+        if (!BuildConfig.DEBUG) return
+        data class Mapping(val header: String, val pssKiB: Int, val privateDirtyKiB: Int, val rssKiB: Int)
+        val largest = ArrayList<Mapping>(12)
+        var header = "unknown"
+        var pss = 0
+        var privateDirty = 0
+        var rss = 0
+        fun retainCurrent() {
+            if (privateDirty == 0 && pss == 0 && rss == 0) return
+            val mapping = Mapping(header, pss, privateDirty, rss)
+            if (largest.size < 12) {
+                largest += mapping
+                largest.sortByDescending { it.privateDirtyKiB }
+            } else if (privateDirty > largest.last().privateDirtyKiB) {
+                largest[largest.lastIndex] = mapping
+                largest.sortByDescending { it.privateDirtyKiB }
+            }
+        }
+        try {
+            File("/proc/self/smaps").bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        Regex("^[0-9a-fA-F]+-[0-9a-fA-F]+\\\\s").containsMatchIn(line) -> {
+                            retainCurrent()
+                            header = line
+                            pss = 0
+                            privateDirty = 0
+                            rss = 0
+                        }
+                        line.startsWith("Pss:") -> pss = line.substringAfter(':').trim().substringBefore(' ').toIntOrNull() ?: 0
+                        line.startsWith("Private_Dirty:") -> privateDirty = line.substringAfter(':').trim().substringBefore(' ').toIntOrNull() ?: 0
+                        line.startsWith("Rss:") -> rss = line.substringAfter(':').trim().substringBefore(' ').toIntOrNull() ?: 0
+                    }
+                }
+                retainCurrent()
+            }
+            largest.forEachIndexed { index, mapping ->
+                Log.i(TAG, "Large private-dirty mapping #${index + 1}: " +
+                    "privateDirty=${mapping.privateDirtyKiB}KiB,pSS=${mapping.pssKiB}KiB," +
+                    "rss=${mapping.rssKiB}KiB,map=${mapping.header}")
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not inspect process smaps mappings", error)
+        }
+    }
 
     private fun ByteArray.toHex(): String =
         joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
