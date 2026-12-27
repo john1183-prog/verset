@@ -1199,7 +1199,7 @@ object CrossReferenceLoader {
                 while (true) {
                     val line = reader.readLine() ?: break
                     when {
-                        Regex("^[0-9a-fA-F]+-[0-9a-fA-F]+\\\\s").containsMatchIn(line) -> {
+                        Regex("^[0-9a-fA-F]+-[0-9a-fA-F]+\\s").containsMatchIn(line) -> {
                             retainCurrent()
                             header = line
                             pss = 0
