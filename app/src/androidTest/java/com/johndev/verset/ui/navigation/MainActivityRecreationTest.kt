@@ -23,7 +23,9 @@ class MainActivityRecreationTest {
         // through its persisted preference, then recreate so the real app content
         // is composed rather than the onboarding screen.
         Prefs(composeRule.activity).onboardingComplete = true
-        composeRule.activity.recreate()
+        composeRule.runOnUiThread {
+            composeRule.activity.recreate()
+        }
 
         composeRule.waitUntil(30_000) {
             composeRule.onAllNodesWithTag("navigation-tab-my_study")
@@ -35,7 +37,9 @@ class MainActivityRecreationTest {
 
         // This is a real Activity recreation, not Compose's in-memory
         // StateRestorationTester emulation.
-        composeRule.activity.recreate()
+        composeRule.runOnUiThread {
+            composeRule.activity.recreate()
+        }
         composeRule.waitUntil(30_000) {
             composeRule.onAllNodesWithTag("navigation-tab-my_study")
                 .fetchSemanticsNodes().isNotEmpty()
