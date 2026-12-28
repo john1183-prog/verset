@@ -580,6 +580,47 @@ class CrossReferencePackTest {
                     refreshElapsedMs + "ms on this emulator."
             )
 
+            // Exercise real coroutine cancellation during the persisted graph scan.
+            // The interrupted state must remain unresolved so the next refresh can
+            // retry instead of trusting a partially completed verification.
+            CrossReferenceLoadState.available(
+                "Test interrupted verification recovery.",
+                hasResolved = false
+            )
+            val interruptedRefresh = CoroutineScope(Dispatchers.IO).launch {
+                CrossReferenceLoader.refresh(context, app.db)
+            }
+            withTimeout(5_000) {
+                CrossReferenceLoadState.status.first { status ->
+                    status.phase == CrossReferencePackPhase.VERIFYING
+                }
+            }
+            delay(1_500L)
+            interruptedRefresh.cancelAndJoin()
+            val interruptedStatus = CrossReferenceLoadState.status.value
+            assertEquals(
+                "Cancelling graph verification must return to an unresolved available state",
+                CrossReferencePackPhase.AVAILABLE,
+                interruptedStatus.phase
+            )
+            assertFalse(
+                "An interrupted integrity scan must never be marked resolved",
+                interruptedStatus.hasResolved
+            )
+
+            val retryStartedAt = SystemClock.elapsedRealtime()
+            CrossReferenceLoader.refresh(context, app.db)
+            assertEquals(
+                "A fresh verification must recover from the interrupted scan",
+                CrossReferencePackPhase.INSTALLED,
+                CrossReferenceLoadState.status.value.phase
+            )
+            Log.i(
+                "CrossReferencePackTest",
+                "Cancelled persisted verification recovered on retry in " +
+                    "${SystemClock.elapsedRealtime() - retryStartedAt}ms."
+            )
+
             // Same row counts and valid foreign keys must not conceal edited graph content.
             val firstNode = app.db.openHelper.readableDatabase.query(
                 "SELECT nodeKey, displayLabel FROM resource_nodes " +
