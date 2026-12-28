@@ -100,6 +100,7 @@ fun VersetNavGraph(
         pendingJump = bookIndex to chapter
         pendingJumpVerse = verse
         pendingJumpWord = surfaceWord
+        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: reader")
         navController.navigate("reader") {
             popUpTo("reader") { saveState = true }
             launchSingleTop = true
@@ -221,6 +222,7 @@ fun VersetNavGraph(
                     jumpVerse = pendingJumpVerse,
                     jumpWord = pendingJumpWord,
                     onOpenGlobalSearch = {
+                        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from reader")
                         navController.navigate("search") { launchSingleTop = true }
                     },
                     onJumpConsumed = {
