@@ -165,9 +165,12 @@ fun ReaderScreen(
         }
     }
 
-    var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
-    var pendingWordToInspect by remember { mutableStateOf<String?>(null) }
-    var pendingReadingOffset by remember { mutableStateOf(0f) }
+    // These values receive a navigation jump before the parent clears its
+    // request. Save them so Activity/process recreation cannot lose the jump
+    // between request consumption and the actual LazyColumn scroll.
+    var pendingVerseToScroll by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingWordToInspect by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingReadingOffset by rememberSaveable { mutableStateOf(0f) }
     var sessions by remember { mutableStateOf<List<StudySessionView>?>(null) }
     LaunchedEffect(studyRepository) {
         studyRepository.sessionsFlow().collect { sessions = it }
@@ -251,7 +254,7 @@ fun ReaderScreen(
     val bibleLoadError by com.johndev.verset.data.BibleLoadState.errorMessage.collectAsState()
 
     // Scroll-to + temporary highlight when arriving via search/reference jump
-    var scrollToVerse by remember { mutableStateOf<Int?>(null) }
+    var scrollToVerse by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(pendingVerseToScroll) {
         pendingVerseToScroll?.let { target ->
             scrollToVerse = target
