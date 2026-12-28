@@ -61,6 +61,7 @@ class NavigationGraphStressTest {
         val expectedReleaseId = "$resourceId@1235f5c2"
         val previousPackStatus = CrossReferenceLoadState.status.value
         val studyDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
         try {
             // Start from a genuinely absent optional graph while preserving the
             // bundled Bible database. This verifies that core navigation does not
@@ -291,12 +292,12 @@ class NavigationGraphStressTest {
             // Measure actual rendered frame durations during navigation, not only
             // the wall-clock time spent by the UI test driver between clicks.
             val frameDurationsNs = ConcurrentLinkedQueue<Long>()
-            val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
                 frameDurationsNs.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION))
             }
             val frameMetricsHandler = Handler(Looper.getMainLooper())
             composeRule.activity.window.addOnFrameMetricsAvailableListener(
-                frameMetricsListener,
+                requireNotNull(frameMetricsListener),
                 frameMetricsHandler
             )
             val navigationCycleTimingsMs = ArrayList<Long>(24)
@@ -366,7 +367,8 @@ class NavigationGraphStressTest {
                     "${SystemClock.elapsedRealtime() - postVerificationStartedAt}ms."
             )
             composeRule.waitForIdle()
-            composeRule.activity.window.removeOnFrameMetricsAvailableListener(frameMetricsListener)
+            composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
+            frameMetricsListener = null
             val sortedFrameDurationsNs = frameDurationsNs.toList().filter { it > 0L }.sorted()
             if (sortedFrameDurationsNs.isNotEmpty()) {
                 val p50FrameMs = sortedFrameDurationsNs[sortedFrameDurationsNs.size / 2] / 1_000_000.0
@@ -391,6 +393,9 @@ class NavigationGraphStressTest {
                 )
             }
         } finally {
+            frameMetricsListener?.let { listener ->
+                composeRule.activity.window.removeOnFrameMetricsAvailableListener(listener)
+            }
             when (previousPackStatus.phase) {
                 CrossReferencePackPhase.INSTALLED ->
                     CrossReferenceLoadState.installed(previousPackStatus.totalRows)
