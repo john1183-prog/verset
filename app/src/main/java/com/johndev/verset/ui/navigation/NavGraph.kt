@@ -1,5 +1,6 @@
 package com.johndev.verset.ui.navigation
 
+import android.util.Log
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
@@ -50,6 +51,8 @@ import com.johndev.verset.ui.screens.parseReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+private const val NAVIGATION_DIAGNOSTIC_TAG = "VerseWebNavigation"
 
 private data class Tab(
     val route: String,
@@ -113,6 +116,13 @@ fun VersetNavGraph(
         else -> "explore"
     }
 
+    // Keep a small, content-free route breadcrumb in Logcat. Historical Android
+    // process-exit records often have no stack trace, so this lets a bug report
+    // identify the last navigation request without recording Scripture or study data.
+    LaunchedEffect(currentRoute) {
+        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Destination changed: ${currentRoute ?: "unknown"}")
+    }
+
     Scaffold(
         topBar = {
             when (currentRoute) {
@@ -134,6 +144,7 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from settings")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
@@ -152,11 +163,13 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
                         IconButton(onClick = {
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: settings")
                             navController.navigate("settings") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
@@ -173,6 +186,7 @@ fun VersetNavGraph(
                             modifier = Modifier.testTag("navigation-tab-${tab.route}"),
                             selected = selectedRoute == tab.route,
                             onClick = {
+                                Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: ${tab.route}")
                                 navController.navigate(tab.route) {
                                     popUpTo("reader") { saveState = true }
                                     launchSingleTop = true
