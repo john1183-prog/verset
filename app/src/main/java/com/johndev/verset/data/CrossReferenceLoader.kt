@@ -243,7 +243,7 @@ object CrossReferenceLoader {
                 }
             } catch (cancelled: CancellationException) {
                 CrossReferenceLoadState.available(
-                    "Verification was interrupted. Reopen Explore to retry.",
+                    "Verification was interrupted. It will be retried on the next app start.",
                     hasResolved = false
                 )
                 throw cancelled
