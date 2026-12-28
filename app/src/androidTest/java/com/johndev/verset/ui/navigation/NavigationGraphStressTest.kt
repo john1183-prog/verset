@@ -3,6 +3,11 @@ package com.johndev.verset.ui.navigation
 import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
+import android.view.FrameMetrics
+import android.view.Window
+import java.util.concurrent.ConcurrentLinkedQueue
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -271,6 +276,17 @@ class NavigationGraphStressTest {
                 )
             }
             logMemorySample("verification start")
+            // Measure actual rendered frame durations during navigation, not only
+            // the wall-clock time spent by the UI test driver between clicks.
+            val frameDurationsNs = ConcurrentLinkedQueue<Long>()
+            val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+                frameDurationsNs.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION))
+            }
+            val frameMetricsHandler = Handler(Looper.getMainLooper())
+            composeRule.activity.window.addOnFrameMetricsAvailableListener(
+                frameMetricsListener,
+                frameMetricsHandler
+            )
             val navigationCycleTimingsMs = ArrayList<Long>(24)
             repeat(24) { cycle ->
                 val cycleStartedAt = SystemClock.elapsedRealtime()
@@ -337,6 +353,31 @@ class NavigationGraphStressTest {
                 "Completed 24 additional tab/secondary-route cycles after verification in " +
                     "${SystemClock.elapsedRealtime() - postVerificationStartedAt}ms."
             )
+            composeRule.waitForIdle()
+            composeRule.activity.window.removeOnFrameMetricsAvailableListener(frameMetricsListener)
+            val sortedFrameDurationsNs = frameDurationsNs.toList().filter { it > 0L }.sorted()
+            if (sortedFrameDurationsNs.isNotEmpty()) {
+                val p50FrameMs = sortedFrameDurationsNs[sortedFrameDurationsNs.size / 2] / 1_000_000.0
+                val p95FrameMs = sortedFrameDurationsNs[
+                    (sortedFrameDurationsNs.size * 95 + 99) / 100 - 1
+                ] / 1_000_000.0
+                val maxFrameMs = sortedFrameDurationsNs.last() / 1_000_000.0
+                val over16Ms = sortedFrameDurationsNs.count { it > 16_666_667L }
+                val over32Ms = sortedFrameDurationsNs.count { it > 32_000_000L }
+                Log.i(
+                    "NavigationGraphStressTest",
+                    "Rendered frame metrics across navigation stress: frames=${sortedFrameDurationsNs.size}, " +
+                        "p50=${"%.2f".format(java.util.Locale.US, p50FrameMs)}ms, " +
+                        "p95=${"%.2f".format(java.util.Locale.US, p95FrameMs)}ms, " +
+                        "max=${"%.2f".format(java.util.Locale.US, maxFrameMs)}ms, " +
+                        "over16.67ms=$over16Ms, over32ms=$over32Ms."
+                )
+            } else {
+                Log.w(
+                    "NavigationGraphStressTest",
+                    "Rendered frame metrics unavailable: no FrameMetrics callbacks were collected."
+                )
+            }
         } finally {
             when (previousPackStatus.phase) {
                 CrossReferencePackPhase.INSTALLED ->
