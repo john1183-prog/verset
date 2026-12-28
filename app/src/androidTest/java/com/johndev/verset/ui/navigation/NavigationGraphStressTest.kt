@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -76,7 +77,8 @@ class NavigationGraphStressTest {
             val repository = BibleRepository(app.db)
             val studyRepository = StudyRepository(studyDatabase)
             val prefs = Prefs(context)
-            composeRule.setContent {
+            val restorationTester = StateRestorationTester(composeRule)
+            restorationTester.setContent {
                 VersetTheme {
                     VersetNavGraph(
                         repository = repository,
@@ -122,6 +124,16 @@ class NavigationGraphStressTest {
             // Exercise the same routes with the pack absent, with a failed status,
             // and with the unresolved state left by an interrupted verification.
             exerciseNavigationCycle()
+            // Recreate the Compose saved-state owner while the navigation graph
+            // is on a secondary tab. This exercises NavController and saveable
+            // destination state restoration independently of ActivityScenario.
+            restorationTester.emulateSavedInstanceStateRestore()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("navigation-tab-my_study").assertIsSelected()
+            Log.i(
+                "NavigationGraphStressTest",
+                "Navigation graph restored its selected destination after saved-state recreation."
+            )
             CrossReferenceLoadState.failed("Simulated verification failure for navigation coverage.")
             exerciseNavigationCycle()
             CrossReferenceLoadState.available(
