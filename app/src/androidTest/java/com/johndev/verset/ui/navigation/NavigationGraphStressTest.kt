@@ -291,16 +291,47 @@ class NavigationGraphStressTest {
             logMemorySample("verification start")
             // Measure actual rendered frame durations during navigation, not only
             // the wall-clock time spent by the UI test driver between clicks.
-            val frameDurationsNs = ConcurrentLinkedQueue<Long>()
+            data class FrameSample(val callbackTimeNs: Long, val durationNs: Long)
+            val frameSamples = ConcurrentLinkedQueue<FrameSample>()
             frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-                frameDurationsNs.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION))
+                frameSamples.add(
+                    FrameSample(
+                        callbackTimeNs = SystemClock.elapsedRealtimeNanos(),
+                        durationNs = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+                    )
+                )
             }
             val frameMetricsHandler = Handler(Looper.getMainLooper())
             composeRule.activity.window.addOnFrameMetricsAvailableListener(
                 requireNotNull(frameMetricsListener),
                 frameMetricsHandler
             )
+            fun logFrameMetrics(label: String, startedAtNs: Long, finishedAtNs: Long) {
+                val durations = frameSamples.asSequence()
+                    .filter { it.callbackTimeNs in startedAtNs..finishedAtNs && it.durationNs > 0L }
+                    .map { it.durationNs }
+                    .sorted()
+                    .toList()
+                if (durations.isEmpty()) {
+                    Log.w("NavigationGraphStressTest", "Frame metrics ($label): no callbacks collected.")
+                    return
+                }
+                val p50Ms = durations[durations.size / 2] / 1_000_000.0
+                val p95Ms = durations[(durations.size * 95 + 99) / 100 - 1] / 1_000_000.0
+                val maxMs = durations.last() / 1_000_000.0
+                val over16Ms = durations.count { it > 16_666_667L }
+                val over32Ms = durations.count { it > 32_000_000L }
+                Log.i(
+                    "NavigationGraphStressTest",
+                    "Frame metrics ($label): frames=${durations.size}, " +
+                        "p50=${"%.2f".format(java.util.Locale.US, p50Ms)}ms, " +
+                        "p95=${"%.2f".format(java.util.Locale.US, p95Ms)}ms, " +
+                        "max=${"%.2f".format(java.util.Locale.US, maxMs)}ms, " +
+                        "over16.67ms=$over16Ms, over32ms=$over32Ms."
+                )
+            }
             val navigationCycleTimingsMs = ArrayList<Long>(24)
+            val verificationNavigationStartedAtNs = SystemClock.elapsedRealtimeNanos()
             repeat(24) { cycle ->
                 val cycleStartedAt = SystemClock.elapsedRealtime()
                 exerciseNavigationCycle()
@@ -337,6 +368,12 @@ class NavigationGraphStressTest {
                 "NavigationGraphStressTest",
                 "Completed 24 tab/secondary-route cycles in ${navigationElapsedMs}ms while full graph verification remained active."
             )
+            composeRule.waitForIdle()
+            logFrameMetrics(
+                "24 navigation cycles during full graph verification",
+                verificationNavigationStartedAtNs,
+                SystemClock.elapsedRealtimeNanos()
+            )
             withTimeout(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
             }
@@ -350,6 +387,7 @@ class NavigationGraphStressTest {
             // by repeated Compose route creation and disposal.
             logMemorySample("verification complete")
             val postVerificationStartedAt = SystemClock.elapsedRealtime()
+            val postVerificationNavigationStartedAtNs = SystemClock.elapsedRealtimeNanos()
             repeat(24) { cycle ->
                 exerciseNavigationCycle()
                 assertEquals(
@@ -367,31 +405,13 @@ class NavigationGraphStressTest {
                     "${SystemClock.elapsedRealtime() - postVerificationStartedAt}ms."
             )
             composeRule.waitForIdle()
+            logFrameMetrics(
+                "24 navigation cycles after graph verification",
+                postVerificationNavigationStartedAtNs,
+                SystemClock.elapsedRealtimeNanos()
+            )
             composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
             frameMetricsListener = null
-            val sortedFrameDurationsNs = frameDurationsNs.toList().filter { it > 0L }.sorted()
-            if (sortedFrameDurationsNs.isNotEmpty()) {
-                val p50FrameMs = sortedFrameDurationsNs[sortedFrameDurationsNs.size / 2] / 1_000_000.0
-                val p95FrameMs = sortedFrameDurationsNs[
-                    (sortedFrameDurationsNs.size * 95 + 99) / 100 - 1
-                ] / 1_000_000.0
-                val maxFrameMs = sortedFrameDurationsNs.last() / 1_000_000.0
-                val over16Ms = sortedFrameDurationsNs.count { it > 16_666_667L }
-                val over32Ms = sortedFrameDurationsNs.count { it > 32_000_000L }
-                Log.i(
-                    "NavigationGraphStressTest",
-                    "Rendered frame metrics across navigation stress: frames=${sortedFrameDurationsNs.size}, " +
-                        "p50=${"%.2f".format(java.util.Locale.US, p50FrameMs)}ms, " +
-                        "p95=${"%.2f".format(java.util.Locale.US, p95FrameMs)}ms, " +
-                        "max=${"%.2f".format(java.util.Locale.US, maxFrameMs)}ms, " +
-                        "over16.67ms=$over16Ms, over32ms=$over32Ms."
-                )
-            } else {
-                Log.w(
-                    "NavigationGraphStressTest",
-                    "Rendered frame metrics unavailable: no FrameMetrics callbacks were collected."
-                )
-            }
         } finally {
             frameMetricsListener?.let { listener ->
                 composeRule.activity.window.removeOnFrameMetricsAvailableListener(listener)
