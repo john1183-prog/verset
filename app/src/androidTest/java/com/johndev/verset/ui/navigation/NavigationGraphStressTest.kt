@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -82,6 +83,11 @@ class NavigationGraphStressTest {
             // Reproduce the former cross-section key collision: Genesis appears
             // both in Recently Read and in the Old Testament list.
             repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
+            withTimeout(5_000) {
+                repository.historyFlow().first { history ->
+                    history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
+                }
+            }
             val studyRepository = StudyRepository(studyDatabase)
             val prefs = Prefs(context)
             val restorationTester = StateRestorationTester(composeRule)
@@ -102,8 +108,10 @@ class NavigationGraphStressTest {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
-                composeRule.onNodeWithText("Recently Read").assertExists()
-                composeRule.onNodeWithText("Genesis").assertExists()
+                // The optional-pack card and Verse of the Day precede history.
+                // Scroll the lazy list to the history section before asserting its row.
+                composeRule.onNodeWithText("Recently Read").performScrollTo()
+                composeRule.onNodeWithText("Genesis 1").assertExists()
 
                 composeRule.onNodeWithTag("navigation-tab-reader").performClick()
                 composeRule.waitForIdle()
