@@ -69,6 +69,10 @@ class CrashDiagnosticsInstrumentedTest {
         )
         val latestReport = CrashDiagnostics.createShareReport(context).readText()
         assertTrue(latestReport.contains("timestampMs=${timestampMs + 1L} reason=1"))
-        assertTrue(!latestReport.contains("example.Navigation.openReader"))
+        assertTrue(
+            latestReport.contains(
+                "Most recent retained process-exit trace:\nNo ANR or crash trace retained."
+            )
+        )
     }
 }
