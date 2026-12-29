@@ -26,6 +26,7 @@ class VersetApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashDiagnostics.install(this)
+        CrashDiagnostics.recordBreadcrumb(this, "application-created")
         // Room's builder is lazy: constructing the singleton does not open or scan
         // the database. Keep it available immediately, but defer disk work below.
         db = AppDatabase.get(this)
