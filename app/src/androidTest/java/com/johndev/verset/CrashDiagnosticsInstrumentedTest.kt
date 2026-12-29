@@ -1,0 +1,36 @@
+package com.johndev.verset
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CrashDiagnosticsInstrumentedTest {
+    @Test
+    fun sharedReportIncludesBreadcrumbAndBoundedProcessExitTrace() {
+        // Use the instrumentation APK's private storage so this test never
+        // writes synthetic process-exit records into the installed app's data.
+        val context = InstrumentationRegistry.getInstrumentation().context
+        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader")
+        CrashDiagnostics.recordPreviousProcessExit(
+            context = context,
+            reason = 6,
+            status = 9,
+            importance = 100,
+            pssKb = 123456L,
+            rssKb = 234567L,
+            timestampMs = 987654321L,
+            trace = "main thread trace: example.Navigation.openReader"
+        )
+
+        val report = CrashDiagnostics.createShareReport(context).readText()
+
+        assertTrue(report.contains("lastBreadcrumb=navigation-request:reader"))
+        assertTrue(report.contains("reason=6 status=9"))
+        assertTrue(report.contains("pssKb=123456 rssKb=234567"))
+        assertTrue(report.contains("timestampMs=987654321 reason=6"))
+        assertTrue(report.contains("example.Navigation.openReader"))
+    }
+}
