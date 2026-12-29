@@ -19,6 +19,7 @@ class CrashDiagnosticsInstrumentedTest {
             StackTraceElement("example.Navigation", "openReader", "NavGraph.kt", 123)
         )
         CrashDiagnostics.captureUncaughtException(context, "main", syntheticFailure)
+        val timestampMs = System.currentTimeMillis()
         CrashDiagnostics.recordPreviousProcessExit(
             context = context,
             reason = 6,
@@ -26,7 +27,7 @@ class CrashDiagnosticsInstrumentedTest {
             importance = 100,
             pssKb = 123456L,
             rssKb = 234567L,
-            timestampMs = 987654321L,
+            timestampMs = timestampMs,
             trace = "main thread trace: example.Navigation.openReader"
         )
 
@@ -35,7 +36,7 @@ class CrashDiagnosticsInstrumentedTest {
         assertTrue(report.contains("lastBreadcrumb=navigation-request:reader"))
         assertTrue(report.contains("reason=6 status=9"))
         assertTrue(report.contains("pssKb=123456 rssKb=234567"))
-        assertTrue(report.contains("timestampMs=987654321 reason=6"))
+        assertTrue(report.contains("timestampMs=$timestampMs reason=6"))
         assertTrue(report.contains("example.Navigation.openReader"))
         assertTrue(report.contains("java.lang.IllegalStateException"))
         assertTrue(report.contains("NavGraph.kt:123"))
