@@ -355,20 +355,21 @@ class NavigationGraphStressTest {
                 activeFrameDrivers.remove(callback)
                 composeRule.waitForIdle()
             }
-            fun captureFrameDriverBaseline(label: String): Choreographer.FrameCallback {
+            fun captureFrameDriverBaseline(label: String) {
                 val callback = startFrameDriver()
                 val startedAtNs = System.nanoTime()
                 SystemClock.sleep(2_000L)
-                composeRule.waitForIdle()
+                // Stop the driver before synchronizing the Compose test idler. This
+                // keeps the synthetic baseline from perturbing navigation itself.
+                stopFrameDriver(callback)
                 logFrameMetrics(label, startedAtNs, System.nanoTime())
-                return callback
             }
             val navigationCycleTimingsMs = ArrayList<Long>(24)
-            // An idle window produces no FrameMetrics callbacks. Drive the same
-            // lightweight invalidation animation in baseline and navigation phases
-            // so both phases have a comparable stream of rendered frames.
-            val verificationFrameDriver = captureFrameDriverBaseline(
-                "2-second frame-driver baseline during graph verification (no navigation)"
+            // An idle window has no frames to measure. Capture a short, controlled
+            // redraw baseline, then measure navigation's naturally rendered frames
+            // with no synthetic invalidation running in the background.
+            captureFrameDriverBaseline(
+                "2-second forced-redraw baseline during graph verification (no navigation)"
             )
             val verificationNavigationStartedAtNs = System.nanoTime()
             repeat(24) { cycle ->
@@ -413,7 +414,6 @@ class NavigationGraphStressTest {
                 verificationNavigationStartedAtNs,
                 System.nanoTime()
             )
-            stopFrameDriver(verificationFrameDriver)
             withTimeout(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
             }
@@ -428,8 +428,8 @@ class NavigationGraphStressTest {
             logMemorySample("verification complete")
             // Repeat the controlled frame-driver baseline after verification,
             // then compare it with navigation under the same rendering stimulus.
-            val postVerificationFrameDriver = captureFrameDriverBaseline(
-                "2-second frame-driver baseline after graph verification (no navigation)"
+            captureFrameDriverBaseline(
+                "2-second forced-redraw baseline after graph verification (no navigation)"
             )
             val postVerificationStartedAt = SystemClock.elapsedRealtime()
             val postVerificationNavigationStartedAtNs = System.nanoTime()
@@ -455,7 +455,6 @@ class NavigationGraphStressTest {
                 postVerificationNavigationStartedAtNs,
                 System.nanoTime()
             )
-            stopFrameDriver(postVerificationFrameDriver)
             composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
             frameMetricsListener = null
         } finally {
