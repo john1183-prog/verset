@@ -113,7 +113,7 @@ fun VersetNavGraph(
         pendingJumpChapter = chapter
         pendingJumpVerse = verse
         pendingJumpWord = surfaceWord
-        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader")
+        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader", persist = false)
         Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: reader")
         navController.navigate("reader") {
             popUpTo("reader") { saveState = true }
@@ -160,7 +160,7 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
-                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search")
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search", persist = false)
                             Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from settings")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
@@ -187,7 +187,7 @@ fun VersetNavGraph(
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
                         IconButton(onClick = {
-                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:settings")
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:settings", persist = false)
                             Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: settings")
                             navController.navigate("settings") { launchSingleTop = true }
                         }) {
@@ -205,7 +205,7 @@ fun VersetNavGraph(
                             modifier = Modifier.testTag("navigation-tab-${tab.route}"),
                             selected = selectedRoute == tab.route,
                             onClick = {
-                                CrashDiagnostics.recordBreadcrumb(context, "navigation-request:${tab.route}")
+                                CrashDiagnostics.recordBreadcrumb(context, "navigation-request:${tab.route}", persist = false)
                                 Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: ${tab.route}")
                                 navController.navigate(tab.route) {
                                     popUpTo("reader") { saveState = true }
@@ -241,6 +241,7 @@ fun VersetNavGraph(
                     jumpVerse = pendingJumpVerse,
                     jumpWord = pendingJumpWord,
                     onOpenGlobalSearch = {
+                        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search", persist = false)
                         Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from reader")
                         navController.navigate("search") { launchSingleTop = true }
                     },
