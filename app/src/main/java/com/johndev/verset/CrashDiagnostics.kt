@@ -23,12 +23,15 @@ object CrashDiagnostics {
     private var installed = false
 
     @Volatile
-    private var currentBreadcrumb = "application-created"
+    private var currentBreadcrumb = ""
 
     fun install(context: Context) {
         synchronized(this) {
             if (installed) return
             val appContext = context.applicationContext
+            currentBreadcrumb = appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(LAST_BREADCRUMB_KEY, "application-created") ?: "application-created"
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
                 try {
