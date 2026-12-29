@@ -71,9 +71,9 @@ class VersetApp : Application() {
 
     /**
      * Android 11+ retains process-exit metadata for the owning app. Preserve a
-     * bounded exception/ANR trace in local Logcat so a later bug report can
-     * identify the throwing code when the OS retained one. Never persist or
-     * transmit this diagnostic data.
+     * bounded exception/ANR trace in local Logcat. Process-exit metadata and
+     * content-free navigation breadcrumbs are also retained locally for export;
+     * no diagnostic data is transmitted automatically.
      */
     private fun logPreviousProcessExits() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
