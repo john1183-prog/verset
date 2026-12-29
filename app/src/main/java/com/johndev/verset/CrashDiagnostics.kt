@@ -100,7 +100,7 @@ object CrashDiagnostics {
         val report = File(shareDirectory, "verseweb-diagnostics.txt")
         report.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.appendLine("VerseWeb local diagnostic report")
-            writer.appendLine("androidSdk=\${Build.VERSION.SDK_INT}")
+            writer.appendLine("androidSdk=${Build.VERSION.SDK_INT}")
             writer.appendLine("lastBreadcrumb=$lastBreadcrumb")
             writer.appendLine()
             writer.appendLine("Previous process exits (newest last):")
@@ -135,7 +135,7 @@ object CrashDiagnostics {
         var current: Throwable? = failure
         var causeIndex = 0
         while (current != null && seen.add(current) && causeIndex < MAX_CAUSES) {
-            output.appendLine("exception[$causeIndex]=\${current.javaClass.name}")
+            output.appendLine("exception[$causeIndex]=${current.javaClass.name}")
             current.stackTrace.take(MAX_STACK_FRAMES).forEach { frame ->
                 output.append(" at ")
                     .append(frame.className)
