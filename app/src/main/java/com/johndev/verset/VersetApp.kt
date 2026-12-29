@@ -34,7 +34,6 @@ class VersetApp : Application() {
             // Read the OS's retained exit record from the previous process and
             // preserve bounded local metadata for the in-app diagnostic export.
             logPreviousProcessExits()
-            CrashDiagnostics.recordBreadcrumb(this@VersetApp, "application-initialized")
 
             // Neither legacy-file deletion nor WorkManager's cancellation path
             // belongs on the main thread. They are independent of first-frame UI.
