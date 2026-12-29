@@ -10,9 +10,9 @@ import org.junit.runner.RunWith
 class CrashDiagnosticsInstrumentedTest {
     @Test
     fun sharedReportIncludesBreadcrumbAndBoundedProcessExitTrace() {
-        // Use the instrumentation APK's private storage so this test never
-        // writes synthetic process-exit records into the installed app's data.
-        val context = InstrumentationRegistry.getInstrumentation().context
+        // Exercise the same app-private files/cache directories and FileProvider
+        // storage contract used by the Settings export in production.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader")
         val syntheticFailure = IllegalStateException("private passage content")
         syntheticFailure.stackTrace = arrayOf(
