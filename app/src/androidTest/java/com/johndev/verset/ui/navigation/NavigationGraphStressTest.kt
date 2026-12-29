@@ -1,6 +1,6 @@
 package com.johndev.verset.ui.navigation
 
-import android.animation.ValueAnimator
+import android.view.Choreographer
 import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
@@ -63,7 +63,7 @@ class NavigationGraphStressTest {
         val previousPackStatus = CrossReferenceLoadState.status.value
         val studyDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
-        val activeFrameDrivers = mutableListOf<ValueAnimator>()
+        val activeFrameDrivers = mutableListOf<Choreographer.FrameCallback>()
         try {
             // Start from a genuinely absent optional graph while preserving the
             // bundled Bible database. This verifies that core navigation does not
@@ -333,30 +333,35 @@ class NavigationGraphStressTest {
                         "over16.67ms=$over16Ms, over32ms=$over32Ms."
                 )
             }
-            fun startFrameDriver(): ValueAnimator {
-                val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 1_000L
-                    repeatCount = ValueAnimator.INFINITE
-                    addUpdateListener {
-                        composeRule.activity.window.decorView.invalidate()
+            fun startFrameDriver(): Choreographer.FrameCallback {
+                lateinit var callback: Choreographer.FrameCallback
+                composeRule.runOnUiThread {
+                    val choreographer = Choreographer.getInstance()
+                    callback = object : Choreographer.FrameCallback {
+                        override fun doFrame(frameTimeNanos: Long) {
+                            composeRule.activity.window.decorView.invalidate()
+                            choreographer.postFrameCallback(this)
+                        }
                     }
+                    choreographer.postFrameCallback(callback)
                 }
-                composeRule.runOnUiThread { animator.start() }
-                activeFrameDrivers += animator
-                return animator
+                activeFrameDrivers += callback
+                return callback
             }
-            fun stopFrameDriver(animator: ValueAnimator) {
-                composeRule.runOnUiThread { animator.cancel() }
-                activeFrameDrivers.remove(animator)
+            fun stopFrameDriver(callback: Choreographer.FrameCallback) {
+                composeRule.runOnUiThread {
+                    Choreographer.getInstance().removeFrameCallback(callback)
+                }
+                activeFrameDrivers.remove(callback)
                 composeRule.waitForIdle()
             }
-            fun captureFrameDriverBaseline(label: String): ValueAnimator {
-                val animator = startFrameDriver()
+            fun captureFrameDriverBaseline(label: String): Choreographer.FrameCallback {
+                val callback = startFrameDriver()
                 val startedAtNs = System.nanoTime()
                 SystemClock.sleep(2_000L)
                 composeRule.waitForIdle()
                 logFrameMetrics(label, startedAtNs, System.nanoTime())
-                return animator
+                return callback
             }
             val navigationCycleTimingsMs = ArrayList<Long>(24)
             // An idle window produces no FrameMetrics callbacks. Drive the same
@@ -456,7 +461,7 @@ class NavigationGraphStressTest {
         } finally {
             if (activeFrameDrivers.isNotEmpty()) {
                 composeRule.runOnUiThread {
-                    activeFrameDrivers.forEach(ValueAnimator::cancel)
+                    activeFrameDrivers.forEach(Choreographer.getInstance()::removeFrameCallback)
                 }
                 activeFrameDrivers.clear()
             }
