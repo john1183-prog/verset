@@ -103,7 +103,7 @@ class VersetApp : Application() {
                         pssKb = exit.pss,
                         rssKb = exit.rss,
                         timestampMs = exit.timestamp,
-                        trace = trace
+                        trace = trace.takeIf { index == 0 }
                     )
                     Log.w(
                         EXIT_TAG,
