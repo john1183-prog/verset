@@ -30,6 +30,18 @@ class CrashDiagnosticsInstrumentedTest {
             timestampMs = timestampMs,
             trace = "main thread trace: example.Navigation.openReader"
         )
+        // Insert an older record after the newer one. The exported history must
+        // still be chronological so its "newest last" label remains truthful.
+        val olderTimestampMs = timestampMs - 1L
+        CrashDiagnostics.recordPreviousProcessExit(
+            context = context,
+            reason = 1,
+            status = 0,
+            importance = 100,
+            pssKb = 1000L,
+            rssKb = 2000L,
+            timestampMs = olderTimestampMs
+        )
 
         val report = CrashDiagnostics.createShareReport(context).readText()
 
@@ -37,6 +49,8 @@ class CrashDiagnosticsInstrumentedTest {
         assertTrue(report.contains("reason=6 status=9"))
         assertTrue(report.contains("pssKb=123456 rssKb=234567"))
         assertTrue(report.contains("timestampMs=$timestampMs reason=6"))
+        assertTrue(report.contains("timestampMs=$olderTimestampMs reason=1"))
+        assertTrue(report.indexOf("timestampMs=$olderTimestampMs") < report.indexOf("timestampMs=$timestampMs"))
         assertTrue(report.contains("example.Navigation.openReader"))
         assertTrue(report.contains("java.lang.IllegalStateException"))
         assertTrue(report.contains("NavGraph.kt:123"))
