@@ -18,6 +18,7 @@ object CrashDiagnostics {
     private const val MAX_CAUSES = 5
     private const val MAX_STACK_FRAMES = 48
     private const val MAX_EXIT_RECORDS = 8
+    private const val MAX_EXIT_TRACE_CHARS = 24 * 1024
 
     @Volatile
     private var installed = false
@@ -78,7 +79,8 @@ object CrashDiagnostics {
         importance: Int,
         pssKb: Long,
         rssKb: Long,
-        timestampMs: Long
+        timestampMs: Long,
+        trace: String? = null
     ) {
         try {
             val directory = File(context.filesDir, "diagnostics")
@@ -93,6 +95,13 @@ object CrashDiagnostics {
             if (existing.any { it.contains("timestampMs=$timestampMs") }) return
             val retained = (existing + record).takeLast(MAX_EXIT_RECORDS)
             file.writeText(retained.joinToString(separator = "\n", postfix = "\n"))
+            if (!trace.isNullOrBlank()) {
+                File(directory, "previous-exit-trace.txt").writeText(
+                    "timestampMs=$timestampMs reason=$reason\n" +
+                        trace.take(MAX_EXIT_TRACE_CHARS),
+                    Charsets.UTF_8
+                )
+            }
         } catch (_: Exception) {
             // A failed diagnostic write must not interfere with app startup.
         }
@@ -107,6 +116,7 @@ object CrashDiagnostics {
         val privateDirectory = File(appContext.filesDir, "diagnostics")
         val crashFile = File(privateDirectory, "last-crash.txt")
         val exitsFile = File(privateDirectory, "previous-exits.txt")
+        val exitTraceFile = File(privateDirectory, "previous-exit-trace.txt")
         val shareDirectory = File(appContext.cacheDir, "diagnostics")
         if (!shareDirectory.exists() && !shareDirectory.mkdirs()) {
             throw IllegalStateException("Could not create diagnostic export directory.")
@@ -122,6 +132,13 @@ object CrashDiagnostics {
                 writer.append(exitsFile.readText())
             } else {
                 writer.appendLine("No previous process-exit records captured.")
+            }
+            writer.appendLine()
+            writer.appendLine("Most recent retained process-exit trace:")
+            if (exitTraceFile.isFile) {
+                writer.append(exitTraceFile.readText())
+            } else {
+                writer.appendLine("No ANR or crash trace retained.")
             }
             writer.appendLine()
             writer.appendLine("Last uncaught exception:")
