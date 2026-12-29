@@ -31,8 +31,8 @@ class VersetApp : Application() {
         db = AppDatabase.get(this)
 
         applicationScope.launch {
-            // Read the OS's retained exit record from the previous process. This is
-            // local Logcat diagnostics only: no network, analytics, or user content.
+            // Read the OS's retained exit record from the previous process and
+            // preserve bounded local metadata for the in-app diagnostic export.
             logPreviousProcessExits()
             CrashDiagnostics.recordBreadcrumb(this@VersetApp, "application-initialized")
 
