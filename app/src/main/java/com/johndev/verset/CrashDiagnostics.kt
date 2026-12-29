@@ -1,0 +1,175 @@
+package com.johndev.verset
+
+import android.content.Context
+import android.os.Build
+import android.os.Process
+import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/**
+ * Bounded, local-only crash diagnostics. Reports deliberately omit exception
+ * messages and application content; only exception classes, stack frames,
+ * process-exit metadata, and fixed navigation breadcrumbs are retained.
+ */
+object CrashDiagnostics {
+    private const val PREFS_NAME = "verset_diagnostics"
+    private const val LAST_BREADCRUMB_KEY = "last_breadcrumb"
+    private const val MAX_CAUSES = 5
+    private const val MAX_STACK_FRAMES = 48
+    private const val MAX_EXIT_RECORDS = 8
+
+    @Volatile
+    private var installed = false
+
+    @Volatile
+    private var currentBreadcrumb = "application-created"
+
+    fun install(context: Context) {
+        synchronized(this) {
+            if (installed) return
+            val appContext = context.applicationContext
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+                try {
+                    writeCrashReport(appContext, thread.name, failure)
+                } catch (_: Throwable) {
+                    // Diagnostics must never replace or suppress the original crash.
+                }
+                if (previousHandler != null) {
+                    previousHandler.uncaughtException(thread, failure)
+                } else {
+                    Process.killProcess(Process.myPid())
+                    kotlin.system.exitProcess(10)
+                }
+            }
+            installed = true
+        }
+    }
+
+    fun recordBreadcrumb(context: Context, event: String) {
+        val safeEvent = event
+            .filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == ':' || it == '-' }
+            .take(80)
+            .ifBlank { "unknown" }
+        currentBreadcrumb = safeEvent
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(LAST_BREADCRUMB_KEY, safeEvent)
+            .apply()
+    }
+
+    fun recordPreviousProcessExit(
+        context: Context,
+        reason: Int,
+        status: Int,
+        importance: Int,
+        pssKb: Int,
+        rssKb: Int,
+        timestampMs: Long
+    ) {
+        val directory = File(context.filesDir, "diagnostics")
+        if (!directory.exists() && !directory.mkdirs()) return
+        val file = File(directory, "previous-exits.txt")
+        val record = "timestampMs=$timestampMs reason=$reason status=$status " +
+            "importance=$importance pssKb=$pssKb rssKb=$rssKb"
+        try {
+            val existing = if (file.isFile) file.readLines().takeLast(MAX_EXIT_RECORDS) else emptyList()
+            if (existing.any { it.contains("timestampMs=$timestampMs") }) return
+            val retained = (existing + record).takeLast(MAX_EXIT_RECORDS)
+            file.writeText(retained.joinToString(separator = "\n", postfix = "\n"))
+        } catch (_: Exception) {
+            // A failed diagnostic write must not interfere with app startup.
+        }
+    }
+
+    fun createShareReport(context: Context): File {
+        val appContext = context.applicationContext
+        val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastBreadcrumb = currentBreadcrumb.ifBlank {
+            preferences.getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
+        }
+        val privateDirectory = File(appContext.filesDir, "diagnostics")
+        val crashFile = File(privateDirectory, "last-crash.txt")
+        val exitsFile = File(privateDirectory, "previous-exits.txt")
+        val shareDirectory = File(appContext.cacheDir, "diagnostics")
+        if (!shareDirectory.exists() && !shareDirectory.mkdirs()) {
+            throw IllegalStateException("Could not create diagnostic export directory.")
+        }
+        val report = File(shareDirectory, "verseweb-diagnostics.txt")
+        report.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.appendLine("VerseWeb local diagnostic report")
+            writer.appendLine("androidSdk=\${Build.VERSION.SDK_INT}")
+            writer.appendLine("lastBreadcrumb=$lastBreadcrumb")
+            writer.appendLine()
+            writer.appendLine("Previous process exits (newest last):")
+            if (exitsFile.isFile) {
+                writer.append(exitsFile.readText())
+            } else {
+                writer.appendLine("No previous process-exit records captured.")
+            }
+            writer.appendLine()
+            writer.appendLine("Last uncaught exception:")
+            if (crashFile.isFile) {
+                writer.append(crashFile.readText())
+            } else {
+                writer.appendLine("No uncaught exception captured by this app version.")
+            }
+        }
+        return report
+    }
+
+    internal fun formatThrowable(
+        threadName: String,
+        breadcrumb: String,
+        failure: Throwable,
+        timestampMs: Long
+    ): String {
+        val output = StringBuilder()
+        output.appendLine("timestampMs=$timestampMs")
+        output.appendLine("thread=$threadName")
+        output.appendLine("lastBreadcrumb=$breadcrumb")
+
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = failure
+        var causeIndex = 0
+        while (current != null && seen.add(current) && causeIndex < MAX_CAUSES) {
+            output.appendLine("exception[$causeIndex]=\${current.javaClass.name}")
+            current.stackTrace.take(MAX_STACK_FRAMES).forEach { frame ->
+                output.append(" at ")
+                    .append(frame.className)
+                    .append('.')
+                    .append(frame.methodName)
+                frame.fileName?.let { fileName ->
+                    output.append('(').append(fileName)
+                    if (frame.lineNumber >= 0) output.append(':').append(frame.lineNumber)
+                    output.append(')')
+                }
+                output.appendLine()
+            }
+            current = current.cause
+            causeIndex++
+        }
+        return output.toString()
+    }
+
+    private fun writeCrashReport(context: Context, threadName: String, failure: Throwable) {
+        val directory = File(context.filesDir, "diagnostics")
+        if (!directory.exists() && !directory.mkdirs()) return
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val breadcrumb = currentBreadcrumb.ifBlank {
+            preferences.getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
+        }
+        val temporary = File(directory, "last-crash.tmp")
+        val destination = File(directory, "last-crash.txt")
+        temporary.writeText(
+            formatThrowable(threadName, breadcrumb, failure, System.currentTimeMillis()),
+            Charsets.UTF_8
+        )
+        if (!temporary.renameTo(destination)) {
+            destination.delete()
+            if (!temporary.renameTo(destination)) temporary.delete()
+        }
+    }
+}
