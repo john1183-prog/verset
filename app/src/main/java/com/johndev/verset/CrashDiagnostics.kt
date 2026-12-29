@@ -26,10 +26,12 @@ object CrashDiagnostics {
     @Volatile
     private var currentBreadcrumb = ""
 
+    private fun applicationContext(context: Context): Context = context.applicationContext ?: context
+
     fun install(context: Context) {
         synchronized(this) {
             if (installed) return
-            val appContext = context.applicationContext
+            val appContext = applicationContext(context)
             currentBreadcrumb = try {
                 appContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -63,7 +65,7 @@ object CrashDiagnostics {
         currentBreadcrumb = safeEvent
         if (!persist) return
         try {
-            context.applicationContext
+            applicationContext(context)
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(LAST_BREADCRUMB_KEY, safeEvent)
@@ -87,14 +89,20 @@ object CrashDiagnostics {
             val directory = File(context.filesDir, "diagnostics")
             if (!directory.exists() && !directory.mkdirs()) return
             val file = File(directory, "previous-exits.txt")
-            val lastBreadcrumb = context.applicationContext
+            val lastBreadcrumb = applicationContext(context)
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
             val record = "timestampMs=$timestampMs reason=$reason status=$status " +
                 "importance=$importance pssKb=$pssKb rssKb=$rssKb lastBreadcrumb=$lastBreadcrumb"
             val existing = if (file.isFile) file.readLines().takeLast(MAX_EXIT_RECORDS) else emptyList()
             if (existing.any { it.contains("timestampMs=$timestampMs") }) return
-            val retained = (existing + record).takeLast(MAX_EXIT_RECORDS)
+            val retained = (existing + record)
+                .distinct()
+                .sortedBy { line ->
+                    line.substringAfter("timestampMs=", "").substringBefore(' ').toLongOrNull()
+                        ?: Long.MIN_VALUE
+                }
+                .takeLast(MAX_EXIT_RECORDS)
             file.writeText(retained.joinToString(separator = "\n", postfix = "\n"))
             if (!trace.isNullOrBlank()) {
                 File(directory, "previous-exit-trace.txt").writeText(
@@ -109,7 +117,7 @@ object CrashDiagnostics {
     }
 
     fun createShareReport(context: Context): File {
-        val appContext = context.applicationContext
+        val appContext = applicationContext(context)
         val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastBreadcrumb = currentBreadcrumb.ifBlank {
             preferences.getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
@@ -187,7 +195,7 @@ object CrashDiagnostics {
     }
 
     internal fun captureUncaughtException(context: Context, threadName: String, failure: Throwable) {
-        writeCrashReport(context.applicationContext, threadName, failure)
+        writeCrashReport(applicationContext(context), threadName, failure)
     }
 
     private fun writeCrashReport(context: Context, threadName: String, failure: Throwable) {
