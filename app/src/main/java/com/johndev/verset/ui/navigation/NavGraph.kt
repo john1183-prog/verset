@@ -31,12 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.johndev.verset.CrashDiagnostics
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.data.StudyBackupManager
 import com.johndev.verset.repository.BibleRepository
@@ -77,6 +79,7 @@ fun VersetNavGraph(
     onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit
 ) {
     val navController: NavHostController = rememberNavController()
+    val context = LocalContext.current
     val books by repository.booksFlow().collectAsState(initial = emptyList())
     // A jump can be queued by Explore, Search or Library immediately before
     // Reader becomes the active destination. Save its primitive components so
@@ -110,6 +113,7 @@ fun VersetNavGraph(
         pendingJumpChapter = chapter
         pendingJumpVerse = verse
         pendingJumpWord = surfaceWord
+        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader")
         Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: reader")
         navController.navigate("reader") {
             popUpTo("reader") { saveState = true }
@@ -131,6 +135,7 @@ fun VersetNavGraph(
     // process-exit records often have no stack trace, so this lets a bug report
     // identify the last navigation request without recording Scripture or study data.
     LaunchedEffect(currentRoute) {
+        CrashDiagnostics.recordBreadcrumb(context, "destination:${currentRoute ?: "unknown"}")
         Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Destination changed: ${currentRoute ?: "unknown"}")
     }
 
@@ -155,6 +160,7 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search")
                             Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from settings")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
@@ -174,12 +180,14 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search")
                             Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:settings")
                             Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: settings")
                             navController.navigate("settings") { launchSingleTop = true }
                         }) {
@@ -197,6 +205,7 @@ fun VersetNavGraph(
                             modifier = Modifier.testTag("navigation-tab-${tab.route}"),
                             selected = selectedRoute == tab.route,
                             onClick = {
+                                CrashDiagnostics.recordBreadcrumb(context, "navigation-request:${tab.route}")
                                 Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: ${tab.route}")
                                 navController.navigate(tab.route) {
                                     popUpTo("reader") { saveState = true }
