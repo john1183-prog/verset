@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -78,6 +79,9 @@ class NavigationGraphStressTest {
             )
 
             val repository = BibleRepository(app.db)
+            // Reproduce the former cross-section key collision: Genesis appears
+            // both in Recently Read and in the Old Testament list.
+            repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
             val studyRepository = StudyRepository(studyDatabase)
             val prefs = Prefs(context)
             val restorationTester = StateRestorationTester(composeRule)
@@ -98,6 +102,8 @@ class NavigationGraphStressTest {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
+                composeRule.onNodeWithText("Recently Read").assertExists()
+                composeRule.onNodeWithText("Genesis").assertExists()
 
                 composeRule.onNodeWithTag("navigation-tab-reader").performClick()
                 composeRule.waitForIdle()
