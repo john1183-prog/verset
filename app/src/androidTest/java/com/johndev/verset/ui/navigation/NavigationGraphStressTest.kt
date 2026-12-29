@@ -1,5 +1,6 @@
 package com.johndev.verset.ui.navigation
 
+import android.animation.ValueAnimator
 import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
@@ -331,7 +332,36 @@ class NavigationGraphStressTest {
                         "over16.67ms=$over16Ms, over32ms=$over32Ms."
                 )
             }
+            fun startFrameDriver(): ValueAnimator {
+                val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 1_000L
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener {
+                        composeRule.activity.window.decorView.invalidate()
+                    }
+                }
+                composeRule.runOnUiThread { animator.start() }
+                return animator
+            }
+            fun stopFrameDriver(animator: ValueAnimator) {
+                composeRule.runOnUiThread { animator.cancel() }
+                composeRule.waitForIdle()
+            }
+            fun captureFrameDriverBaseline(label: String): ValueAnimator {
+                val animator = startFrameDriver()
+                val startedAtNs = System.nanoTime()
+                SystemClock.sleep(2_000L)
+                composeRule.waitForIdle()
+                logFrameMetrics(label, startedAtNs, System.nanoTime())
+                return animator
+            }
             val navigationCycleTimingsMs = ArrayList<Long>(24)
+            // An idle window produces no FrameMetrics callbacks. Drive the same
+            // lightweight invalidation animation in baseline and navigation phases
+            // so both phases have a comparable stream of rendered frames.
+            val verificationFrameDriver = captureFrameDriverBaseline(
+                "2-second frame-driver baseline during graph verification (no navigation)"
+            )
             val verificationNavigationStartedAtNs = System.nanoTime()
             repeat(24) { cycle ->
                 val cycleStartedAt = SystemClock.elapsedRealtime()
@@ -375,6 +405,7 @@ class NavigationGraphStressTest {
                 verificationNavigationStartedAtNs,
                 System.nanoTime()
             )
+            stopFrameDriver(verificationFrameDriver)
             withTimeout(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
             }
@@ -387,17 +418,10 @@ class NavigationGraphStressTest {
             // This separates transient verification pressure from allocations retained
             // by repeated Compose route creation and disposal.
             logMemorySample("verification complete")
-            // Capture a no-interaction baseline on the same route and window after
-            // verification has stopped. This distinguishes emulator/display cadence
-            // from work introduced by repeated navigation transitions.
-            composeRule.waitForIdle()
-            val idleBaselineStartedAtNs = System.nanoTime()
-            SystemClock.sleep(2_000L)
-            composeRule.waitForIdle()
-            logFrameMetrics(
-                "2-second idle baseline after graph verification",
-                idleBaselineStartedAtNs,
-                System.nanoTime()
+            // Repeat the controlled frame-driver baseline after verification,
+            // then compare it with navigation under the same rendering stimulus.
+            val postVerificationFrameDriver = captureFrameDriverBaseline(
+                "2-second frame-driver baseline after graph verification (no navigation)"
             )
             val postVerificationStartedAt = SystemClock.elapsedRealtime()
             val postVerificationNavigationStartedAtNs = System.nanoTime()
@@ -423,6 +447,7 @@ class NavigationGraphStressTest {
                 postVerificationNavigationStartedAtNs,
                 System.nanoTime()
             )
+            stopFrameDriver(postVerificationFrameDriver)
             composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
             frameMetricsListener = null
         } finally {
