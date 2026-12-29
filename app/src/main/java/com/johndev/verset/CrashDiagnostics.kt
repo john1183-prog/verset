@@ -68,8 +68,8 @@ object CrashDiagnostics {
         reason: Int,
         status: Int,
         importance: Int,
-        pssKb: Int,
-        rssKb: Int,
+        pssKb: Long,
+        rssKb: Long,
         timestampMs: Long
     ) {
         val directory = File(context.filesDir, "diagnostics")
