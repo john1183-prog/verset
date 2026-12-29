@@ -55,5 +55,20 @@ class CrashDiagnosticsInstrumentedTest {
         assertTrue(report.contains("java.lang.IllegalStateException"))
         assertTrue(report.contains("NavGraph.kt:123"))
         assertTrue(!report.contains("private passage content"))
+
+        // A later OS exit without a trace must not leave the older trace looking
+        // like evidence for the latest exit.
+        CrashDiagnostics.recordPreviousProcessExit(
+            context = context,
+            reason = 1,
+            status = 0,
+            importance = 100,
+            pssKb = 3000L,
+            rssKb = 4000L,
+            timestampMs = timestampMs + 1L
+        )
+        val latestReport = CrashDiagnostics.createShareReport(context).readText()
+        assertTrue(latestReport.contains("timestampMs=${timestampMs + 1L} reason=1"))
+        assertTrue(!latestReport.contains("example.Navigation.openReader"))
     }
 }
