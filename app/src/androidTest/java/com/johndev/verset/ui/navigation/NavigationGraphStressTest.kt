@@ -289,8 +289,9 @@ class NavigationGraphStressTest {
                 )
             }
             logMemorySample("verification start")
-            // Measure actual rendered frame durations during navigation, not only
-            // the wall-clock time spent by the UI test driver between clicks.
+            // FrameMetrics timestamps use the System.nanoTime() time base.
+            // Keep window boundaries in that same clock domain; elapsedRealtimeNanos()
+            // is a different clock and can misclassify frames after device sleep.
             data class FrameSample(val intendedVsyncNs: Long, val durationNs: Long)
             val frameSamples = ConcurrentLinkedQueue<FrameSample>()
             frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
@@ -331,7 +332,7 @@ class NavigationGraphStressTest {
                 )
             }
             val navigationCycleTimingsMs = ArrayList<Long>(24)
-            val verificationNavigationStartedAtNs = SystemClock.elapsedRealtimeNanos()
+            val verificationNavigationStartedAtNs = System.nanoTime()
             repeat(24) { cycle ->
                 val cycleStartedAt = SystemClock.elapsedRealtime()
                 exerciseNavigationCycle()
@@ -372,7 +373,7 @@ class NavigationGraphStressTest {
             logFrameMetrics(
                 "24 navigation cycles during full graph verification",
                 verificationNavigationStartedAtNs,
-                SystemClock.elapsedRealtimeNanos()
+                System.nanoTime()
             )
             withTimeout(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
@@ -390,16 +391,16 @@ class NavigationGraphStressTest {
             // verification has stopped. This distinguishes emulator/display cadence
             // from work introduced by repeated navigation transitions.
             composeRule.waitForIdle()
-            val idleBaselineStartedAtNs = SystemClock.elapsedRealtimeNanos()
+            val idleBaselineStartedAtNs = System.nanoTime()
             SystemClock.sleep(2_000L)
             composeRule.waitForIdle()
             logFrameMetrics(
                 "2-second idle baseline after graph verification",
                 idleBaselineStartedAtNs,
-                SystemClock.elapsedRealtimeNanos()
+                System.nanoTime()
             )
             val postVerificationStartedAt = SystemClock.elapsedRealtime()
-            val postVerificationNavigationStartedAtNs = SystemClock.elapsedRealtimeNanos()
+            val postVerificationNavigationStartedAtNs = System.nanoTime()
             repeat(24) { cycle ->
                 exerciseNavigationCycle()
                 assertEquals(
@@ -420,7 +421,7 @@ class NavigationGraphStressTest {
             logFrameMetrics(
                 "24 navigation cycles after graph verification",
                 postVerificationNavigationStartedAtNs,
-                SystemClock.elapsedRealtimeNanos()
+                System.nanoTime()
             )
             composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
             frameMetricsListener = null
