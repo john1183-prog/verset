@@ -63,6 +63,7 @@ class NavigationGraphStressTest {
         val previousPackStatus = CrossReferenceLoadState.status.value
         val studyDatabase = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
+        val activeFrameDrivers = mutableListOf<ValueAnimator>()
         try {
             // Start from a genuinely absent optional graph while preserving the
             // bundled Bible database. This verifies that core navigation does not
@@ -341,10 +342,12 @@ class NavigationGraphStressTest {
                     }
                 }
                 composeRule.runOnUiThread { animator.start() }
+                activeFrameDrivers += animator
                 return animator
             }
             fun stopFrameDriver(animator: ValueAnimator) {
                 composeRule.runOnUiThread { animator.cancel() }
+                activeFrameDrivers.remove(animator)
                 composeRule.waitForIdle()
             }
             fun captureFrameDriverBaseline(label: String): ValueAnimator {
@@ -451,6 +454,12 @@ class NavigationGraphStressTest {
             composeRule.activity.window.removeOnFrameMetricsAvailableListener(requireNotNull(frameMetricsListener))
             frameMetricsListener = null
         } finally {
+            if (activeFrameDrivers.isNotEmpty()) {
+                composeRule.runOnUiThread {
+                    activeFrameDrivers.forEach(ValueAnimator::cancel)
+                }
+                activeFrameDrivers.clear()
+            }
             frameMetricsListener?.let { listener ->
                 composeRule.activity.window.removeOnFrameMetricsAvailableListener(listener)
             }
