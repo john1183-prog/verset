@@ -25,6 +25,7 @@ class VersetApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashDiagnostics.install(this)
         // Room's builder is lazy: constructing the singleton does not open or scan
         // the database. Keep it available immediately, but defer disk work below.
         db = AppDatabase.get(this)
@@ -33,6 +34,7 @@ class VersetApp : Application() {
             // Read the OS's retained exit record from the previous process. This is
             // local Logcat diagnostics only: no network, analytics, or user content.
             logPreviousProcessExits()
+            CrashDiagnostics.recordBreadcrumb(this@VersetApp, "application-initialized")
 
             // Neither legacy-file deletion nor WorkManager's cancellation path
             // belongs on the main thread. They are independent of first-frame UI.
@@ -92,6 +94,15 @@ class VersetApp : Application() {
                         null
                     }
 
+                    CrashDiagnostics.recordPreviousProcessExit(
+                        context = this@VersetApp,
+                        reason = exit.reason,
+                        status = exit.status,
+                        importance = exit.importance,
+                        pssKb = exit.pss,
+                        rssKb = exit.rss,
+                        timestampMs = exit.timestamp
+                    )
                     Log.w(
                         EXIT_TAG,
                         "Previous exit #$index: reason=${exit.reason}, status=${exit.status}, " +
