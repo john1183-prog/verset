@@ -29,9 +29,13 @@ object CrashDiagnostics {
         synchronized(this) {
             if (installed) return
             val appContext = context.applicationContext
-            currentBreadcrumb = appContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(LAST_BREADCRUMB_KEY, "application-created") ?: "application-created"
+            currentBreadcrumb = try {
+                appContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(LAST_BREADCRUMB_KEY, "application-created") ?: "application-created"
+            } catch (_: Exception) {
+                "application-created"
+            }
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
                 try {
@@ -56,11 +60,15 @@ object CrashDiagnostics {
             .take(80)
             .ifBlank { "unknown" }
         currentBreadcrumb = safeEvent
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(LAST_BREADCRUMB_KEY, safeEvent)
-            .apply()
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(LAST_BREADCRUMB_KEY, safeEvent)
+                .apply()
+        } catch (_: Exception) {
+            // The in-memory breadcrumb still helps if this process crashes.
+        }
     }
 
     fun recordPreviousProcessExit(
@@ -72,15 +80,15 @@ object CrashDiagnostics {
         rssKb: Long,
         timestampMs: Long
     ) {
-        val directory = File(context.filesDir, "diagnostics")
-        if (!directory.exists() && !directory.mkdirs()) return
-        val file = File(directory, "previous-exits.txt")
-        val lastBreadcrumb = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
-        val record = "timestampMs=$timestampMs reason=$reason status=$status " +
-            "importance=$importance pssKb=$pssKb rssKb=$rssKb lastBreadcrumb=$lastBreadcrumb"
         try {
+            val directory = File(context.filesDir, "diagnostics")
+            if (!directory.exists() && !directory.mkdirs()) return
+            val file = File(directory, "previous-exits.txt")
+            val lastBreadcrumb = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
+            val record = "timestampMs=$timestampMs reason=$reason status=$status " +
+                "importance=$importance pssKb=$pssKb rssKb=$rssKb lastBreadcrumb=$lastBreadcrumb"
             val existing = if (file.isFile) file.readLines().takeLast(MAX_EXIT_RECORDS) else emptyList()
             if (existing.any { it.contains("timestampMs=$timestampMs") }) return
             val retained = (existing + record).takeLast(MAX_EXIT_RECORDS)
