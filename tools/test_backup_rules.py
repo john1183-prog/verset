@@ -22,6 +22,12 @@ class BackupPolicyTest(unittest.TestCase):
         includes = root.findall("include")
         self.assertEqual(len(includes), 1)
         self.assertEqual(includes[0].attrib, {"domain": "sharedpref", "path": "."})
+        excludes = root.findall("exclude")
+        self.assertEqual(len(excludes), 1)
+        self.assertEqual(
+            excludes[0].attrib,
+            {"domain": "sharedpref", "path": "verset_diagnostics.xml"},
+        )
 
     def test_modern_cloud_and_device_transfer_include_only_preferences(self):
         root = ET.parse(ROOT / "app/src/main/res/xml/data_extraction_rules.xml").getroot()
@@ -35,7 +41,12 @@ class BackupPolicyTest(unittest.TestCase):
             includes = section.findall("include")
             self.assertEqual(len(includes), 1)
             self.assertEqual(includes[0].attrib, {"domain": "sharedpref", "path": "."})
-            self.assertEqual(section.findall("exclude"), [])
+            excludes = section.findall("exclude")
+            self.assertEqual(len(excludes), 1)
+            self.assertEqual(
+                excludes[0].attrib,
+                {"domain": "sharedpref", "path": "verset_diagnostics.xml"},
+            )
 
 
 if __name__ == "__main__":
