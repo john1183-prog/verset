@@ -1,5 +1,6 @@
 package com.johndev.verset
 
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
@@ -43,7 +44,15 @@ class CrashDiagnosticsInstrumentedTest {
             timestampMs = olderTimestampMs
         )
 
-        val report = CrashDiagnostics.createShareReport(context).readText()
+        val reportFile = CrashDiagnostics.createShareReport(context)
+        val reportUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            reportFile
+        )
+        assertTrue(reportUri.scheme == "content")
+        assertTrue(reportUri.authority == "${context.packageName}.fileprovider")
+        val report = context.contentResolver.openInputStream(reportUri)!!.bufferedReader().use { it.readText() }
 
         assertTrue(report.contains("lastBreadcrumb=navigation-request:reader"))
         assertTrue(report.contains("reason=6 status=9"))
