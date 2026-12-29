@@ -62,6 +62,16 @@ jobs:
       - name: Run unit tests, build debug APK and compile instrumentation tests
         run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
 
+      - name: Upload JVM unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verseweb-unit-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/**
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: warn
+
       - name: Build release APK and bundle
         run: gradle assembleRelease bundleRelease --stacktrace
 
