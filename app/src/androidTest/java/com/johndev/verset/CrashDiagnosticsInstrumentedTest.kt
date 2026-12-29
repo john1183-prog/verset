@@ -14,6 +14,11 @@ class CrashDiagnosticsInstrumentedTest {
         // writes synthetic process-exit records into the installed app's data.
         val context = InstrumentationRegistry.getInstrumentation().context
         CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader")
+        val syntheticFailure = IllegalStateException("private passage content")
+        syntheticFailure.stackTrace = arrayOf(
+            StackTraceElement("example.Navigation", "openReader", "NavGraph.kt", 123)
+        )
+        CrashDiagnostics.captureUncaughtException(context, "main", syntheticFailure)
         CrashDiagnostics.recordPreviousProcessExit(
             context = context,
             reason = 6,
@@ -32,5 +37,8 @@ class CrashDiagnosticsInstrumentedTest {
         assertTrue(report.contains("pssKb=123456 rssKb=234567"))
         assertTrue(report.contains("timestampMs=987654321 reason=6"))
         assertTrue(report.contains("example.Navigation.openReader"))
+        assertTrue(report.contains("java.lang.IllegalStateException"))
+        assertTrue(report.contains("NavGraph.kt:123"))
+        assertTrue(!report.contains("private passage content"))
     }
 }
