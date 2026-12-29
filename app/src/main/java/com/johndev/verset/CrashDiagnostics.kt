@@ -104,12 +104,28 @@ object CrashDiagnostics {
                 }
                 .takeLast(MAX_EXIT_RECORDS)
             file.writeText(retained.joinToString(separator = "\n", postfix = "\n"))
-            if (!trace.isNullOrBlank()) {
-                File(directory, "previous-exit-trace.txt").writeText(
-                    "timestampMs=$timestampMs reason=$reason\n" +
-                        trace.take(MAX_EXIT_TRACE_CHARS),
-                    Charsets.UTF_8
-                )
+            val traceFile = File(directory, "previous-exit-trace.txt")
+            val previousTraceTimestamp = if (traceFile.isFile) {
+                traceFile.readLines().firstOrNull()
+                    ?.substringAfter("timestampMs=", "")
+                    ?.substringBefore(' ')
+                    ?.toLongOrNull() ?: Long.MIN_VALUE
+            } else {
+                Long.MIN_VALUE
+            }
+            // Exit records are returned newest-first by Android. Older records
+            // must not overwrite (or erase) the trace belonging to a newer exit.
+            // A newer exit without a trace must clear stale trace data.
+            if (timestampMs >= previousTraceTimestamp) {
+                if (!trace.isNullOrBlank()) {
+                    traceFile.writeText(
+                        "timestampMs=$timestampMs reason=$reason\n" +
+                            trace.take(MAX_EXIT_TRACE_CHARS),
+                        Charsets.UTF_8
+                    )
+                } else {
+                    traceFile.delete()
+                }
             }
         } catch (_: Exception) {
             // A failed diagnostic write must not interfere with app startup.
