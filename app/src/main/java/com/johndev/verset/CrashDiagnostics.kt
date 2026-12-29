@@ -40,7 +40,7 @@ object CrashDiagnostics {
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
                 try {
-                    writeCrashReport(appContext, thread.name, failure)
+                    captureUncaughtException(appContext, thread.name, failure)
                 } catch (_: Throwable) {
                     // Diagnostics must never replace or suppress the original crash.
                 }
@@ -183,6 +183,10 @@ object CrashDiagnostics {
             causeIndex++
         }
         return output.toString()
+    }
+
+    internal fun captureUncaughtException(context: Context, threadName: String, failure: Throwable) {
+        writeCrashReport(context.applicationContext, threadName, failure)
     }
 
     private fun writeCrashReport(context: Context, threadName: String, failure: Throwable) {
