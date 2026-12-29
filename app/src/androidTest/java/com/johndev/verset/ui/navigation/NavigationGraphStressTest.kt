@@ -291,12 +291,12 @@ class NavigationGraphStressTest {
             logMemorySample("verification start")
             // Measure actual rendered frame durations during navigation, not only
             // the wall-clock time spent by the UI test driver between clicks.
-            data class FrameSample(val callbackTimeNs: Long, val durationNs: Long)
+            data class FrameSample(val intendedVsyncNs: Long, val durationNs: Long)
             val frameSamples = ConcurrentLinkedQueue<FrameSample>()
             frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
                 frameSamples.add(
                     FrameSample(
-                        callbackTimeNs = SystemClock.elapsedRealtimeNanos(),
+                        intendedVsyncNs = metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
                         durationNs = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
                     )
                 )
@@ -308,7 +308,7 @@ class NavigationGraphStressTest {
             )
             fun logFrameMetrics(label: String, startedAtNs: Long, finishedAtNs: Long) {
                 val durations = frameSamples.asSequence()
-                    .filter { it.callbackTimeNs in startedAtNs..finishedAtNs && it.durationNs > 0L }
+                    .filter { it.intendedVsyncNs in startedAtNs..finishedAtNs && it.durationNs > 0L }
                     .map { it.durationNs }
                     .sorted()
                     .toList()
@@ -386,6 +386,18 @@ class NavigationGraphStressTest {
             // This separates transient verification pressure from allocations retained
             // by repeated Compose route creation and disposal.
             logMemorySample("verification complete")
+            // Capture a no-interaction baseline on the same route and window after
+            // verification has stopped. This distinguishes emulator/display cadence
+            // from work introduced by repeated navigation transitions.
+            composeRule.waitForIdle()
+            val idleBaselineStartedAtNs = SystemClock.elapsedRealtimeNanos()
+            SystemClock.sleep(2_000L)
+            composeRule.waitForIdle()
+            logFrameMetrics(
+                "2-second idle baseline after graph verification",
+                idleBaselineStartedAtNs,
+                SystemClock.elapsedRealtimeNanos()
+            )
             val postVerificationStartedAt = SystemClock.elapsedRealtime()
             val postVerificationNavigationStartedAtNs = SystemClock.elapsedRealtimeNanos()
             repeat(24) { cycle ->
