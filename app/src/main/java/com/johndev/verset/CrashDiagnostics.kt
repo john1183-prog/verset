@@ -72,8 +72,11 @@ object CrashDiagnostics {
         val directory = File(context.filesDir, "diagnostics")
         if (!directory.exists() && !directory.mkdirs()) return
         val file = File(directory, "previous-exits.txt")
+        val lastBreadcrumb = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(LAST_BREADCRUMB_KEY, "unavailable") ?: "unavailable"
         val record = "timestampMs=$timestampMs reason=$reason status=$status " +
-            "importance=$importance pssKb=$pssKb rssKb=$rssKb"
+            "importance=$importance pssKb=$pssKb rssKb=$rssKb lastBreadcrumb=$lastBreadcrumb"
         try {
             val existing = if (file.isFile) file.readLines().takeLast(MAX_EXIT_RECORDS) else emptyList()
             if (existing.any { it.contains("timestampMs=$timestampMs") }) return
