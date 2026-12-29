@@ -131,9 +131,9 @@ fun VersetNavGraph(
         else -> "explore"
     }
 
-    // Keep a small, content-free route breadcrumb in Logcat. Historical Android
-    // process-exit records often have no stack trace, so this lets a bug report
-    // identify the last navigation request without recording Scripture or study data.
+    // Keep a small, content-free route breadcrumb in local diagnostics and Logcat.
+    // Historical Android process-exit records often have no stack trace, so this
+    // identifies the last navigation request without recording Scripture or study data.
     LaunchedEffect(currentRoute) {
         CrashDiagnostics.recordBreadcrumb(context, "destination:${currentRoute ?: "unknown"}")
         Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Destination changed: ${currentRoute ?: "unknown"}")
