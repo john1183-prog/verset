@@ -55,12 +55,13 @@ object CrashDiagnostics {
         }
     }
 
-    fun recordBreadcrumb(context: Context, event: String) {
+    fun recordBreadcrumb(context: Context, event: String, persist: Boolean = true) {
         val safeEvent = event
             .filter { it.isLetterOrDigit() || it == '.' || it == '_' || it == ':' || it == '-' }
             .take(80)
             .ifBlank { "unknown" }
         currentBreadcrumb = safeEvent
+        if (!persist) return
         try {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
