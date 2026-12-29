@@ -354,7 +354,7 @@ fun ExploreScreen(
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
             }
-            items(crossReferenceRows, key = { it.relationshipId }) { link ->
+            items(crossReferenceRows, key = { "cross-reference:${it.relationshipId}" }) { link ->
                 val sourceLineNumber = link.sourceRecordKey.removePrefix("tsv-line:").toIntOrNull()
                 Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     Column(Modifier.padding(14.dp)) {
@@ -580,7 +580,7 @@ fun ExploreScreen(
                     }) { Text("Clear") }
                 }
             }
-            items(history, key = { it.bookIndex }) { entry ->
+            items(history, key = { "history:${it.bookIndex}" }) { entry ->
                 HistoryRow(entry) {
                     onOpenPassage(entry.bookIndex, entry.chapter, null)
                 }
@@ -595,7 +595,7 @@ fun ExploreScreen(
                 modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
             )
         }
-        items(oldTestamentBooks, key = { it.bookIndex }) { book ->
+        items(oldTestamentBooks, key = { "old-testament-book:${it.bookIndex}" }) { book ->
             BookListItem(book) { onOpenPassage(it, 1, null) }
         }
         item {
@@ -606,7 +606,7 @@ fun ExploreScreen(
                 modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
             )
         }
-        items(newTestamentBooks, key = { it.bookIndex }) { book ->
+        items(newTestamentBooks, key = { "new-testament-book:${it.bookIndex}" }) { book ->
             BookListItem(book) { onOpenPassage(it, 1, null) }
         }
     }
