@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.johndev.verset.VersetApp
 import com.johndev.verset.data.BookMeta
@@ -226,7 +227,10 @@ fun ExploreScreen(
     val newTestamentBooks = remember(books) { books.filter { it.testament == "NT" } }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp)
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .testTag("explore-lazy-list")
     ) {
         item {
             Text(
