@@ -111,6 +111,7 @@ class NavigationGraphStressTest {
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
                 // The optional-pack card and Verse of the Day precede history.
                 // Scroll the lazy list to the history section before asserting its row.
+                composeRule.onNodeWithTag("explore-lazy-list").performScrollToNode(hasText("Recently Read"))
                 composeRule.onNodeWithText("Recently Read").assertExists()
                 composeRule.onNodeWithTag("explore-lazy-list").performScrollToNode(hasText("Genesis 1"))
                 composeRule.onNodeWithText("Genesis 1").assertExists()
