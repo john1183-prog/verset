@@ -106,20 +106,20 @@ class NavigationGraphStressTest {
                 }
             }
             composeRule.waitForIdle()
-            // Ensure the active Compose collector observes a fresh history-table
-            // invalidation rather than relying only on the pre-composition snapshot.
-            repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
-            withTimeout(5_000) {
-                repository.historyFlow().first { history ->
-                    history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
-                }
-            }
-            composeRule.waitForIdle()
-
             fun exerciseNavigationCycle() {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
+                // Explore is now composed and its historyFlow collector is active.
+                // Insert a fresh event after subscription, then wait for Room's
+                // observable query to emit before inspecting the lazy-list content.
+                repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
+                withTimeout(5_000) {
+                    repository.historyFlow().first { history ->
+                        history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
+                    }
+                }
+                composeRule.waitForIdle()
                 // The optional-pack card and Verse of the Day precede history.
                 // Scroll the lazy list to the history section before asserting its row.
                 composeRule.onNodeWithTag("explore-lazy-list").performScrollToNode(hasText("Recently Read"))
