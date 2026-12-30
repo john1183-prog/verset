@@ -11,12 +11,13 @@ import android.view.Window
 import java.util.concurrent.ConcurrentLinkedQueue
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -111,7 +112,8 @@ class NavigationGraphStressTest {
                 // The optional-pack card and Verse of the Day precede history.
                 // Scroll the lazy list to the history section before asserting its row.
                 composeRule.onNodeWithText("Recently Read").assertExists()
-                composeRule.onNodeWithText("Genesis 1").performScrollTo().assertExists()
+                composeRule.onNodeWithTag("explore-lazy-list").performScrollToNode(hasText("Genesis 1"))
+                composeRule.onNodeWithText("Genesis 1").assertExists()
 
                 composeRule.onNodeWithTag("navigation-tab-reader").performClick()
                 composeRule.waitForIdle()
