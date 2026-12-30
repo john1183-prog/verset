@@ -82,7 +82,9 @@ class NavigationGraphStressTest {
 
             val repository = BibleRepository(app.db)
             // Reproduce the former cross-section key collision: Genesis appears
-            // both in Recently Read and in the Old Testament list.
+            // both in Recently Read and in the Old Testament list. Seed once before
+            // composition, then again after Explore has subscribed to the Room flow;
+            // this makes the UI regression fixture exercise an actual invalidation.
             repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
             withTimeout(5_000) {
                 repository.historyFlow().first { history ->
@@ -101,6 +103,15 @@ class NavigationGraphStressTest {
                         backupManager = StudyBackupManager(studyDatabase),
                         onDarkModeChange = { _, _ -> }
                     )
+                }
+            }
+            composeRule.waitForIdle()
+            // Ensure the active Compose collector observes a fresh history-table
+            // invalidation rather than relying only on the pre-composition snapshot.
+            repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
+            withTimeout(5_000) {
+                repository.historyFlow().first { history ->
+                    history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
                 }
             }
             composeRule.waitForIdle()
