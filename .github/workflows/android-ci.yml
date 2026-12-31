@@ -162,9 +162,38 @@ jobs:
           script: |
             set -o pipefail
             gradle connectedDebugAndroidTest $TEST_CLASS_ARGUMENT --stacktrace
-            adb logcat -d -s VerseWebStartup:I VersetBibleLoader:I > startup-timing-logcat.txt
-            echo "Captured startup timing lines:"
-            grep -E 'VerseWebStartup|startup-path=|phase=' startup-timing-logcat.txt || true
+
+            # Measure the real launcher path independently of the instrumentation
+            # suite. Clear app data for a true cold install, mark onboarding complete
+            # so the Reader is reachable, then force-stop/relaunch for warm startup.
+            APP_ID=com.johndev.verset
+            adb shell pm clear "$APP_ID"
+            adb shell "run-as $APP_ID sh -c 'mkdir -p shared_prefs && printf \"%s\" \"<map><boolean name=\\\"onboarding_done\\\" value=\\\"true\\\" /></map>\" > shared_prefs/verset_prefs.xml'"
+
+            capture_startup_sample() {
+              sample="$1"
+              adb logcat -c
+              adb shell monkey -p "$APP_ID" 1
+              found=false
+              for attempt in $(seq 1 180); do
+                if adb logcat -d -s VerseWebStartup:I | grep -q 'stage=first-verse-laid-out'; then
+                  found=true
+                  break
+                fi
+                sleep 1
+              done
+              adb logcat -d -s VerseWebStartup:I VersetBibleLoader:I > "startup-$sample.log"
+              echo "=== $sample startup timing ==="
+              cat "startup-$sample.log"
+              if [ "$found" != true ]; then
+                echo "First verse did not lay out within 180 seconds ($sample startup)."
+                return 1
+              fi
+            }
+
+            capture_startup_sample cold
+            adb shell am force-stop "$APP_ID"
+            capture_startup_sample warm
 
       - name: Upload instrumented test reports
         if: always()
