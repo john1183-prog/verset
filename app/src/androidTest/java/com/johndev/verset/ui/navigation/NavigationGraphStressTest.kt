@@ -106,7 +106,7 @@ class NavigationGraphStressTest {
                 }
             }
             composeRule.waitForIdle()
-            fun exerciseNavigationCycle() {
+            suspend fun exerciseNavigationCycle() {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
