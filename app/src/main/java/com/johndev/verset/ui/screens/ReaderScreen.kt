@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.johndev.verset.StartupDiagnostics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
@@ -654,6 +656,7 @@ fun ReaderScreen(
                         )
                         Row(
                             Modifier
+                                .then(if (index == 0) Modifier.onGloballyPositioned { StartupDiagnostics.markOnce("first-verse-laid-out") } else Modifier)
                                 .fillMaxWidth()
                                 .background(bgColor)
                                 .combinedClickable(

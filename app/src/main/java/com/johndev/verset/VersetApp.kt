@@ -25,6 +25,7 @@ class VersetApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        StartupDiagnostics.beginProcess()
         CrashDiagnostics.install(this)
         // Preserve the previous process's last route until historical exit metadata
         // has been captured on the IO dispatcher. NavGraph records the new route.
@@ -54,6 +55,7 @@ class VersetApp : Application() {
 
             try {
                 BibleLoader.loadIfNeeded(this@VersetApp, db)
+                StartupDiagnostics.markOnce("bible-load-finished")
                 // Optional graph verification is not a navigation side effect.
                 // Let the first screen settle after Scripture initialization,
                 // then verify from the process-scoped loader even if no screen
