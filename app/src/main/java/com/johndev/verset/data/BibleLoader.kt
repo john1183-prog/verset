@@ -73,6 +73,8 @@ object BibleLoader {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
                     }
+                    Log.i(TAG, "startup-path=verified-existing-release durationMs=${android.os.SystemClock.elapsedRealtime() - loadStartedAt}")
+                    StartupDiagnostics.markOnce("bible-load-finished")
                     return
                 }
                 db.withTransaction { db.resourceDao().deleteRelease(releaseId) }
