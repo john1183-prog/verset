@@ -656,7 +656,7 @@ fun ReaderScreen(
                         )
                         Row(
                             Modifier
-                                .then(if (index == 0) Modifier.onGloballyPositioned { StartupDiagnostics.markOnce("first-verse-laid-out") } else Modifier)
+                                .then(if (index == 0) Modifier.onGloballyPositioned { StartupDiagnostics.markActivityOnce("first-verse-laid-out") } else Modifier)
                                 .fillMaxWidth()
                                 .background(bgColor)
                                 .combinedClickable(
