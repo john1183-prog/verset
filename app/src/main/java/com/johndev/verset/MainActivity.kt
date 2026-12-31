@@ -18,7 +18,7 @@ import com.johndev.verset.ui.theme.VersetTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        StartupDiagnostics.markOnce("activity-onCreate")
+        StartupDiagnostics.beginActivity()
 
         val app = application as VersetApp
         val repository = BibleRepository(app.db)
@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
             object : android.view.ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
-                    StartupDiagnostics.markOnce("first-window-pre-draw")
+                    StartupDiagnostics.markActivityOnce("first-window-pre-draw")
                     return true
                 }
             }
