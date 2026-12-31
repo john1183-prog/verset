@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.Log
+import com.johndev.verset.StartupDiagnostics
 import androidx.room.withTransaction
 import org.json.JSONArray
 import java.io.InputStreamReader
