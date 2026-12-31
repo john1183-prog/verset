@@ -49,16 +49,19 @@ class NavigationGraphStressTest {
 
     @Test
     fun allTabsAndSecondaryRoutesSurviveRepeatedSwitching() {
-        runBlocking {
+        fun await(timeoutMs: Long, block: suspend () -> Unit) {
+            runBlocking { withTimeout(timeoutMs) { block() } }
+        }
+
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.applicationContext as VersetApp
-        withTimeout(180_000) {
+        await(180_000) {
             BibleLoadState.isLoading.first { isLoading -> !isLoading }
         }
         assertEquals("Bundled Scripture must be available for navigation testing", null, BibleLoadState.errorMessage.value)
 
         // Wait for startup's optional-pack check before forcing each state.
-        withTimeout(180_000) {
+        await(180_000) {
             CrossReferenceLoadState.status.first { status -> status.hasResolved }
         }
         val resourceId = "org.verseweb.crossreferences.kjv"
@@ -85,8 +88,10 @@ class NavigationGraphStressTest {
             // both in Recently Read and in the Old Testament list. Seed once before
             // composition, then again after Explore has subscribed to the Room flow;
             // this makes the UI regression fixture exercise an actual invalidation.
-            repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
-            withTimeout(5_000) {
+            runBlocking {
+                repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
+            }
+            await(5_000) {
                 repository.historyFlow().first { history ->
                     history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
                 }
@@ -106,15 +111,17 @@ class NavigationGraphStressTest {
                 }
             }
             composeRule.waitForIdle()
-            suspend fun exerciseNavigationCycle() {
+            fun exerciseNavigationCycle() {
                 composeRule.onNodeWithTag("navigation-tab-explore").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("navigation-tab-explore").assertIsSelected()
                 // Explore is now composed and its historyFlow collector is active.
                 // Insert a fresh event after subscription, then wait for Room's
                 // observable query to emit before inspecting the lazy-list content.
-                repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
-                withTimeout(5_000) {
+                runBlocking {
+                    repository.recordChapterView(bookIndex = 0, book = "Genesis", chapter = 1)
+                }
+                await(5_000) {
                     repository.historyFlow().first { history ->
                         history.any { it.bookIndex == 0 && it.book == "Genesis" && it.chapter == 1 }
                     }
@@ -299,7 +306,7 @@ class NavigationGraphStressTest {
                 hasResolved = false
             )
             CrossReferenceLoader.refreshInBackground(context, app.db)
-            withTimeout(5_000) {
+            await(5_000) {
                 CrossReferenceLoadState.status.first { status ->
                     status.phase == CrossReferencePackPhase.VERIFYING
                 }
@@ -442,7 +449,7 @@ class NavigationGraphStressTest {
                 verificationNavigationStartedAtNs,
                 System.nanoTime()
             )
-            withTimeout(180_000) {
+            await(180_000) {
                 CrossReferenceLoadState.status.first { status -> status.hasResolved }
             }
             assertEquals(
@@ -508,6 +515,5 @@ class NavigationGraphStressTest {
             }
             studyDatabase.close()
             }
-        }
     }
 }
