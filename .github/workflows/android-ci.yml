@@ -159,7 +159,12 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: gradle connectedDebugAndroidTest $TEST_CLASS_ARGUMENT --stacktrace
+          script: |
+            set -o pipefail
+            gradle connectedDebugAndroidTest $TEST_CLASS_ARGUMENT --stacktrace
+            adb logcat -d -s VerseWebStartup:I VersetBibleLoader:I > startup-timing-logcat.txt
+            echo "Captured startup timing lines:"
+            grep -E 'VerseWebStartup|startup-path=|phase=' startup-timing-logcat.txt || true
 
       - name: Upload instrumented test reports
         if: always()
@@ -169,4 +174,5 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/**
             app/build/outputs/androidTest-results/connected/debug/**
+            startup-timing-logcat.txt
           if-no-files-found: warn
