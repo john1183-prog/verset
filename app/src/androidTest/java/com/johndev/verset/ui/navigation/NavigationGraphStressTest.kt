@@ -52,6 +52,8 @@ class NavigationGraphStressTest {
         fun await(timeoutMs: Long, block: suspend () -> Unit) {
             runBlocking { withTimeout(timeoutMs) { block() } }
         }
+        fun <T> awaitValue(timeoutMs: Long = 30_000, block: suspend () -> T): T =
+            runBlocking { withTimeout(timeoutMs) { block() } }
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.applicationContext as VersetApp
@@ -74,10 +76,10 @@ class NavigationGraphStressTest {
             // Start from a genuinely absent optional graph while preserving the
             // bundled Bible database. This verifies that core navigation does not
             // depend on cross-reference availability.
-            if (app.db.resourceDao().activeRelease(resourceId) != null) {
+            if (awaitValue { app.db.resourceDao().activeRelease(resourceId) } != null) {
                 CrossReferenceLoader.remove(context, app.db)
             }
-            assertEquals(null, app.db.resourceDao().activeRelease(resourceId))
+            assertEquals(null, awaitValue { app.db.resourceDao().activeRelease(resourceId) })
             CrossReferenceLoadState.available(
                 "Navigation test: optional cross-reference pack is absent.",
                 hasResolved = true
@@ -180,7 +182,7 @@ class NavigationGraphStressTest {
             )
             exerciseNavigationCycle()
 
-            val activeRelease = app.db.resourceDao().activeRelease(resourceId)
+            val activeRelease = awaitValue { app.db.resourceDao().activeRelease(resourceId) }
             if (activeRelease?.releaseId != expectedReleaseId || !activeRelease.isVerified) {
                 val fixture = File(context.cacheDir, "crossreferences-navigation-fixture.tsv")
                 try {
@@ -188,12 +190,12 @@ class NavigationGraphStressTest {
                         .open("kjv_crossreferences.tsv").use { input ->
                             fixture.outputStream().buffered().use { output -> input.copyTo(output) }
                         }
-                    CrossReferenceLoader.installFromFile(context, app.db, fixture)
+                    await(180_000) { CrossReferenceLoader.installFromFile(context, app.db, fixture) }
                 } finally {
                     fixture.delete()
                 }
             }
-            assertEquals(expectedReleaseId, app.db.resourceDao().activeRelease(resourceId)?.releaseId)
+            assertEquals(expectedReleaseId, awaitValue { app.db.resourceDao().activeRelease(resourceId)?.releaseId })
 
             // Retain the original IN-subquery and explicit join as baselines. The
             // primary-key candidate is now the production verifier query; the
