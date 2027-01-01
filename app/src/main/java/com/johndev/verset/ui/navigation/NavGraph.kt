@@ -1,6 +1,8 @@
 package com.johndev.verset.ui.navigation
 
+import android.util.Log
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -29,12 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.johndev.verset.CrashDiagnostics
 import com.johndev.verset.data.Prefs
 import com.johndev.verset.data.StudyBackupManager
 import com.johndev.verset.repository.BibleRepository
@@ -49,6 +53,8 @@ import com.johndev.verset.ui.screens.parseReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+private const val NAVIGATION_DIAGNOSTIC_TAG = "VerseWebNavigation"
 
 private data class Tab(
     val route: String,
@@ -73,10 +79,20 @@ fun VersetNavGraph(
     onDarkModeChange: (follow: Boolean, dark: Boolean) -> Unit
 ) {
     val navController: NavHostController = rememberNavController()
+    val context = LocalContext.current
     val books by repository.booksFlow().collectAsState(initial = emptyList())
-    var pendingJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var pendingJumpVerse by remember { mutableStateOf<Int?>(null) }
-    var pendingJumpWord by remember { mutableStateOf<String?>(null) }
+    // A jump can be queued by Explore, Search or Library immediately before
+    // Reader becomes the active destination. Save its primitive components so
+    // Activity/process recreation cannot silently discard that navigation intent.
+    var pendingJumpBookIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingJumpChapter by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingJumpVerse by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingJumpWord by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingJump = if (pendingJumpBookIndex != null && pendingJumpChapter != null) {
+        pendingJumpBookIndex!! to pendingJumpChapter!!
+    } else {
+        null
+    }
     val scope = rememberCoroutineScope()
     var resumePromptChecked by rememberSaveable { mutableStateOf(false) }
     var resumeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -93,9 +109,12 @@ fun VersetNavGraph(
     }
 
     fun openReader(bookIndex: Int, chapter: Int, verse: Int? = null, surfaceWord: String? = null) {
-        pendingJump = bookIndex to chapter
+        pendingJumpBookIndex = bookIndex
+        pendingJumpChapter = chapter
         pendingJumpVerse = verse
         pendingJumpWord = surfaceWord
+        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:reader", persist = false)
+        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: reader")
         navController.navigate("reader") {
             popUpTo("reader") { saveState = true }
             launchSingleTop = true
@@ -110,6 +129,14 @@ fun VersetNavGraph(
         "library" -> "library"
         "my_study" -> "my_study"
         else -> "explore"
+    }
+
+    // Keep a small, content-free route breadcrumb in local diagnostics and Logcat.
+    // Historical Android process-exit records often have no stack trace, so this
+    // identifies the last navigation request without recording Scripture or study data.
+    LaunchedEffect(currentRoute) {
+        CrashDiagnostics.recordBreadcrumb(context, "destination:${currentRoute ?: "unknown"}")
+        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Destination changed: ${currentRoute ?: "unknown"}")
     }
 
     Scaffold(
@@ -133,6 +160,8 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search", persist = false)
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from settings")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
@@ -151,11 +180,15 @@ fun VersetNavGraph(
                     },
                     actions = {
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search")
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search")
                             navController.navigate("search") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Search, contentDescription = "Search Scripture")
                         }
                         IconButton(onClick = {
+                            CrashDiagnostics.recordBreadcrumb(context, "navigation-request:settings", persist = false)
+                            Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: settings")
                             navController.navigate("settings") { launchSingleTop = true }
                         }) {
                             Icon(Icons.Filled.Settings, contentDescription = "Settings")
@@ -169,8 +202,11 @@ fun VersetNavGraph(
                 NavigationBar {
                     tabs.forEach { tab ->
                         NavigationBarItem(
+                            modifier = Modifier.testTag("navigation-tab-${tab.route}"),
                             selected = selectedRoute == tab.route,
                             onClick = {
+                                CrashDiagnostics.recordBreadcrumb(context, "navigation-request:${tab.route}", persist = false)
+                                Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: ${tab.route}")
                                 navController.navigate(tab.route) {
                                     popUpTo("reader") { saveState = true }
                                     launchSingleTop = true
@@ -205,10 +241,13 @@ fun VersetNavGraph(
                     jumpVerse = pendingJumpVerse,
                     jumpWord = pendingJumpWord,
                     onOpenGlobalSearch = {
+                        CrashDiagnostics.recordBreadcrumb(context, "navigation-request:search", persist = false)
+                        Log.i(NAVIGATION_DIAGNOSTIC_TAG, "Navigation requested: search from reader")
                         navController.navigate("search") { launchSingleTop = true }
                     },
                     onJumpConsumed = {
-                        pendingJump = null
+                        pendingJumpBookIndex = null
+                        pendingJumpChapter = null
                         pendingJumpVerse = null
                         pendingJumpWord = null
                     }

@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingPositionEntity::class, StudySessionEntity::class, SessionTargetEntity::class,
         StudyWorkspaceStateEntity::class, PersonalRelationshipEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -59,6 +59,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("DROP INDEX IF EXISTS index_resource_releases_resourceId")
+                database.execSQL("DROP INDEX IF EXISTS index_text_units_resourceReleaseId")
+                database.execSQL("DROP INDEX IF EXISTS index_surface_terms_resourceReleaseId")
+                database.execSQL("DROP INDEX IF EXISTS index_resource_nodes_resourceReleaseId")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -66,7 +75,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "verset-v2.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

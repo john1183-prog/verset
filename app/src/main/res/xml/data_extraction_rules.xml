@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <!-- Exclude local crash diagnostics from cloud backup. -->
+        <exclude domain="sharedpref" path="verset_diagnostics.xml" />
         <!-- Exclude the study database and all other private files from cloud backup. -->
         <include domain="sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
+        <!-- Keep diagnostics local during device migration too. -->
+        <exclude domain="sharedpref" path="verset_diagnostics.xml" />
         <!-- Preserve settings during device migration without copying study records. -->
         <include domain="sharedpref" path="." />
     </device-transfer>

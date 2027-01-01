@@ -18,12 +18,23 @@ import com.johndev.verset.ui.theme.VersetTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupDiagnostics.beginActivity()
 
         val app = application as VersetApp
         val repository = BibleRepository(app.db)
         val studyRepository = StudyRepository(app.db)
         val backupManager = StudyBackupManager(app.db)
         val prefs = Prefs(this)
+
+        window.decorView.viewTreeObserver.addOnPreDrawListener(
+            object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                    StartupDiagnostics.markActivityOnce("first-window-pre-draw")
+                    return true
+                }
+            }
+        )
 
         setContent {
             var darkMode by remember { mutableStateOf(if (prefs.followSystemTheme) null else prefs.darkMode) }

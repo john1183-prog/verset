@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.Log
+import com.johndev.verset.StartupDiagnostics
 import androidx.room.withTransaction
 import org.json.JSONArray
 import java.io.InputStreamReader
@@ -39,16 +40,25 @@ object BibleLoader {
 
     suspend fun loadIfNeeded(context: Context, db: AppDatabase) {
         BibleLoadState.setLoading(true)
+        val loadStartedAt = android.os.SystemClock.elapsedRealtime()
         try {
+            val assetHashStartedAt = android.os.SystemClock.elapsedRealtime()
             val expectedVerseHash = sha256Asset(context, "kjv_verses.json")
             val expectedBooksHash = sha256Asset(context, "kjv_books.json")
             val releaseHash = sha256Text(
                 "kjv_verses.json:$expectedVerseHash\nkjv_books.json:$expectedBooksHash"
             )
             val releaseId = "verset.kjv.bundle." + releaseHash.take(24)
+            Log.i(TAG, "phase=asset-hashing durationMs=${android.os.SystemClock.elapsedRealtime() - assetHashStartedAt}")
 
+            val databaseProbeStartedAt = android.os.SystemClock.elapsedRealtime()
             val activeRelease = db.resourceDao().activeRelease(RESOURCE_ID)
-            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId, releaseHash)) return
+            Log.i(TAG, "phase=database-open-and-release-lookup durationMs=${android.os.SystemClock.elapsedRealtime() - databaseProbeStartedAt}")
+            if (activeRelease?.releaseId == releaseId && isReleaseContentComplete(db, releaseId, releaseHash)) {
+                Log.i(TAG, "startup-path=verified-warm durationMs=${android.os.SystemClock.elapsedRealtime() - loadStartedAt}")
+                StartupDiagnostics.markOnce("bible-load-finished")
+                return
+            }
             if (activeRelease?.releaseId == releaseId) {
                 // A matching hash does not excuse damaged local rows. Remove the
                 // incomplete release so the transaction below can rebuild it.
@@ -63,11 +73,14 @@ object BibleLoader {
                         db.resourceDao().deactivateReleases(RESOURCE_ID)
                         db.resourceDao().updateRelease(existingRelease.copy(isActive = true))
                     }
+                    Log.i(TAG, "startup-path=verified-existing-release durationMs=${android.os.SystemClock.elapsedRealtime() - loadStartedAt}")
+                    StartupDiagnostics.markOnce("bible-load-finished")
                     return
                 }
                 db.withTransaction { db.resourceDao().deleteRelease(releaseId) }
             }
 
+            val importStartedAt = android.os.SystemClock.elapsedRealtime()
             val booksArray = JSONArray(
                 context.assets.open("kjv_books.json").bufferedReader().use { it.readText() }
             )
@@ -312,6 +325,8 @@ object BibleLoader {
                     )
                 )
             }
+            Log.i(TAG, "startup-path=cold-or-repair importAndVerifyMs=${android.os.SystemClock.elapsedRealtime() - importStartedAt} totalMs=${android.os.SystemClock.elapsedRealtime() - loadStartedAt}")
+            StartupDiagnostics.markOnce("bible-load-finished")
         } catch (error: Exception) {
             BibleLoadState.setError(error.message ?: "Unknown Bible installation error")
             Log.e(TAG, "Bundled KJV installation failed", error)
@@ -328,8 +343,11 @@ object BibleLoader {
     ): Boolean {
         val release = db.resourceDao().releaseById(releaseId) ?: return false
         val expectedContentHash = release.contentSha256 ?: return false
+        val hashStartedAt = android.os.SystemClock.elapsedRealtime()
         val actualContentHash = contentSha256ForRelease(db, releaseId) ?: return false
-        return release.isVerified &&
+        Log.i(TAG, "phase=persisted-kjv-content-hash durationMs=${android.os.SystemClock.elapsedRealtime() - hashStartedAt}")
+        val validationStartedAt = android.os.SystemClock.elapsedRealtime()
+        val complete = release.isVerified &&
             release.resourceId == RESOURCE_ID &&
             release.releaseId == "verset.kjv.bundle.${expectedPayloadSha256.take(24)}" &&
             release.version == "bundle-sha256-$expectedPayloadSha256" &&
@@ -342,6 +360,8 @@ object BibleLoader {
             db.verseDao().chapterCount(EDITION_ID) == EXPECTED_KJV_CHAPTERS &&
             db.verseDao().malformedChapterCount(EDITION_ID) == 0 &&
             db.verseDao().malformedBookChapterCount(EDITION_ID, CANON_ID) == 0
+        Log.i(TAG, "phase=release-metadata-and-structure-checks durationMs=${android.os.SystemClock.elapsedRealtime() - validationStartedAt} complete=$complete")
+        return complete
     }
 
     /**

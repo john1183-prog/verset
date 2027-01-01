@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.johndev.verset.StartupDiagnostics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
@@ -41,7 +43,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.johndev.verset.data.BookMeta
+import com.johndev.verset.VersetApp
 import com.johndev.verset.data.CrossReferenceLoadState
+import com.johndev.verset.data.CrossReferenceLoader
 import com.johndev.verset.data.CrossReferencePackPhase
 import com.johndev.verset.data.CrossReferenceView
 import com.johndev.verset.data.Prefs
@@ -163,9 +167,12 @@ fun ReaderScreen(
         }
     }
 
-    var pendingVerseToScroll by remember { mutableStateOf<Int?>(null) }
-    var pendingWordToInspect by remember { mutableStateOf<String?>(null) }
-    var pendingReadingOffset by remember { mutableStateOf(0f) }
+    // These values receive a navigation jump before the parent clears its
+    // request. Save them so Activity/process recreation cannot lose the jump
+    // between request consumption and the actual LazyColumn scroll.
+    var pendingVerseToScroll by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingWordToInspect by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingReadingOffset by rememberSaveable { mutableStateOf(0f) }
     var sessions by remember { mutableStateOf<List<StudySessionView>?>(null) }
     LaunchedEffect(studyRepository) {
         studyRepository.sessionsFlow().collect { sessions = it }
@@ -249,7 +256,7 @@ fun ReaderScreen(
     val bibleLoadError by com.johndev.verset.data.BibleLoadState.errorMessage.collectAsState()
 
     // Scroll-to + temporary highlight when arriving via search/reference jump
-    var scrollToVerse by remember { mutableStateOf<Int?>(null) }
+    var scrollToVerse by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(pendingVerseToScroll) {
         pendingVerseToScroll?.let { target ->
             scrollToVerse = target
@@ -649,6 +656,7 @@ fun ReaderScreen(
                         )
                         Row(
                             Modifier
+                                .then(if (index == 0) Modifier.onGloballyPositioned { StartupDiagnostics.markActivityOnce("first-verse-laid-out") } else Modifier)
                                 .fillMaxWidth()
                                 .background(bgColor)
                                 .combinedClickable(
@@ -1258,11 +1266,14 @@ private fun CrossReferenceSheet(
 ) {
     val references by repository.crossReferencesForPassage(verse.passageKey)
         .collectAsState(initial = emptyList())
+    val context = LocalContext.current
+    val app = context.applicationContext as? VersetApp
     val groups = remember(references) {
         references.groupBy { it.sourceNodeKey }.toList()
     }
     val packStatus by CrossReferenceLoadState.status.collectAsState()
     val uriHandler = LocalUriHandler.current
+
     val sourceRecord = references.firstOrNull()
     var showProvenanceDetails by remember(sourceRecord?.sourceNodeKey) {
         mutableStateOf(false)
@@ -1293,9 +1304,10 @@ private fun CrossReferenceSheet(
                     CrossReferencePackPhase.INSTALLED ->
                         "The installed dataset has no source records for this passage."
                     CrossReferencePackPhase.DOWNLOADING,
-                    CrossReferencePackPhase.VERIFYING,
                     CrossReferencePackPhase.INSTALLING ->
                         "The cross-reference resource is being installed. You can keep reading while it finishes."
+                    CrossReferencePackPhase.VERIFYING ->
+                        "Checking the cross-reference resource. You can keep reading; links appear after verification."
                     else ->
                         "The optional KJV cross-reference pack is not installed. Install it from Explore to browse these relationships offline."
                 }

@@ -1,5 +1,9 @@
 package com.johndev.verset.ui.screens
 
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.compose.ui.platform.LocalContext
+import com.johndev.verset.CrashDiagnostics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +27,8 @@ fun SettingsScreen(
     var followSystem by remember { mutableStateOf(prefs.followSystemTheme) }
     var darkMode by remember { mutableStateOf(prefs.darkMode) }
     var autoTagOnShare by remember { mutableStateOf(prefs.autoTagOnShare) }
+    var diagnosticError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     Column(
         Modifier
@@ -92,5 +98,44 @@ fun SettingsScreen(
         Text("Backup and restore", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         StudyBackupSection(backupManager)
+
+        Spacer(Modifier.height(28.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(20.dp))
+        Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Share a local report containing navigation breadcrumbs, crash stack frames and Android process-exit details. Scripture, notes, bookmarks and study content are excluded.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                diagnosticError = null
+                try {
+                    val report = CrashDiagnostics.createShareReport(context)
+                    val reportUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        report
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, reportUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Share VerseWeb diagnostics"))
+                } catch (_: Exception) {
+                    diagnosticError = "Could not prepare the diagnostic report."
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Share diagnostic report")
+        }
+        diagnosticError?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
