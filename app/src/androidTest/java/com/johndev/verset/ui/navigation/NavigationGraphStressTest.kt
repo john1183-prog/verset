@@ -77,7 +77,7 @@ class NavigationGraphStressTest {
             // bundled Bible database. This verifies that core navigation does not
             // depend on cross-reference availability.
             if (awaitValue { app.db.resourceDao().activeRelease(resourceId) } != null) {
-                CrossReferenceLoader.remove(context, app.db)
+                await(30_000) { CrossReferenceLoader.remove(context, app.db) }
             }
             assertEquals(null, awaitValue { app.db.resourceDao().activeRelease(resourceId) })
             CrossReferenceLoadState.available(
