@@ -166,9 +166,9 @@ jobs:
             # Each script entry is executed in its own shell by android-emulator-runner.
             # Keep each sample self-contained; do not rely on shell variables/functions
             # persisting between script lines.
-            adb shell pm clear com.johndev.verset
-            adb shell run-as com.johndev.verset mkdir -p shared_prefs
-            adb shell run-as com.johndev.verset sh -c "echo '<map><boolean name=\\"onboarding_done\\" value=\\"true\\" /></map>' > shared_prefs/verset_prefs.xml"
+            # Reinstall explicitly after instrumentation: the test runner may have removed
+            # the target package while shutting down. Keep setup in one shell entry.
+            gradle installDebug && adb wait-for-device && adb shell pm clear com.johndev.verset && adb shell run-as com.johndev.verset mkdir -p shared_prefs && adb shell run-as com.johndev.verset sh -c "echo '<map><boolean name=\\"onboarding_done\\" value=\\"true\\" /></map>' > shared_prefs/verset_prefs.xml"
             for sample in cold warm; do adb logcat -c; adb shell monkey -p com.johndev.verset 1; found=false; for attempt in $(seq 1 180); do if adb logcat -d -s VerseWebStartup:I | grep -q 'stage=first-verse-laid-out'; then found=true; break; fi; sleep 1; done; adb logcat -d -s VerseWebStartup:I VersetBibleLoader:I > "startup-$sample.log"; echo "=== $sample startup timing ==="; cat "startup-$sample.log"; if [ "$found" != true ]; then echo "First verse did not lay out within 180 seconds ($sample startup)."; exit 1; fi; adb shell am force-stop com.johndev.verset; done
 
       - name: Upload instrumented test reports
@@ -179,5 +179,6 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/**
             app/build/outputs/androidTest-results/connected/debug/**
-            startup-timing-logcat.txt
+            startup-cold.log
+            startup-warm.log
           if-no-files-found: warn
