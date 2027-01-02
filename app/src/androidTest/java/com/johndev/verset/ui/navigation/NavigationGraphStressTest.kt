@@ -10,7 +10,6 @@ import android.view.FrameMetrics
 import android.view.Window
 import java.util.concurrent.ConcurrentLinkedQueue
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
