@@ -10,7 +10,6 @@ import android.view.FrameMetrics
 import android.view.Window
 import java.util.concurrent.ConcurrentLinkedQueue
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -54,17 +53,6 @@ class NavigationGraphStressTest {
         }
         fun <T> awaitValue(timeoutMs: Long = 30_000, block: suspend () -> T): T =
             runBlocking { withTimeout(timeoutMs) { block() } }
-
-        // Navigation changes the back stack before the NavigationBar semantics
-        // necessarily publish the matching selected state. Wait for that state
-        // explicitly instead of treating an idle Compose frame as synchronization.
-        fun assertTabSelected(route: String) {
-            composeRule.waitUntil(5_000) {
-                runCatching {
-                    composeRule.onNodeWithTag("navigation-tab-$route").assertIsSelected()
-                }.isSuccess
-            }
-        }
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.applicationContext as VersetApp
